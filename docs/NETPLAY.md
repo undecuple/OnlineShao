@@ -79,8 +79,41 @@ These changes apply only while `--record`, `--replay` or an [online session](#on
   Time is `base + frame * 166667 + step` in 100 ns units, where `frame` counts frame boundaries and `step` counts the
   reads a thread has made since it saw the frame (1 µs each, at most 166666 units, so time never reaches the next frame).
   `step` is per thread, so another thread's reads never change what a thread sees. The cells are written at each frame
-  boundary and the millisecond host thread leaves them alone. Waits and timers still sleep on the host clock;
-  only the reported time changes. The base is the date `GetSystemTime` reports, so the two agree.
+  boundary and the millisecond host thread leaves them alone. Timers still sleep on the host clock, and so do the waits
+  and sleeps of threads other than the game thread and the server threads (see the turnstile below); only the reported time changes there. The base is the date `GetSystemTime` reports, so the two agree.
+- **Middleware server threads (turnstile).** The game's audio and file middleware (very likely CRI ADX) runs its servers on three guest
+  threads that the host paced, and two copies in lockstep ran different numbers of server runs per frame from frame 32 on
+  (counted with `--rng-log`, "S" lines). Disabling the threads hangs the boot, so they stay, but in a session they run only while the
+  game thread waits for them (`server_turnstile.h`, hooks in `title_hooks.cpp`):
+  - A (entry `0x2B4940`) and B (`0x2B49C0`) loop on `D3DDevice_BlockUntilVerticalBlank`. In a session that wait returns only when the game
+    thread grants a turn, never on the host timer or the 25 ms cap. The SDK's blank thread keeps pacing threads that wait on the clock but no longer
+    writes the device's blank count (`0x1DE8`), its event or the callback; `SwapBlank` writes the count with the frame number.
+  - C (entry `0x2B4570`) does a turn (slot 6) and suspends itself through `sub_000F43CC`. In a session that call parks it in the turnstile
+    (the kernel's suspend count cannot say when it is parked), and A's `NtResumeThread` through `sub_000F43F2` is only noted.
+  - The threads are identified by their entry hooks; `sub_002B4A80`, which creates them, announces them first, so the game thread waits for each
+    to register. C parks at once when it starts, as if created suspended: its first turn is the first grant.
+  - At each frame boundary, after the hash, the dumps, the audio and the blank callback, the game thread grants A's turn, then C's turn if A
+    resumed it, then B's turn, and returns when all three are parked. Hashes and dumps are taken while the threads are parked.
+  - At each slot 5 call of the game thread (the idle server, once per frame and in the loading waits) it first runs one turn of C and waits for it.
+  - No wait has a timeout. The game thread holds no session lock while it waits (the boundary runs after the session lock is released);
+    it does hold the Direct3D lock inside `D3DDevice_Swap`, which the server threads do not take. A thread that leaves its loop is no longer waited for,
+    and the end of the session releases every waiter and returns the threads to the host clock.
+  - `netplay: server turnstile armed` is logged once with the three guest thread ids; the session summary counts the game thread's waits.
+  - Kernel waits and sleeps follow the guest's work, not the host clock (`session_wait.h`; the build uses an adapted `kernel/objects.cpp`,
+    and `KeDelayExecutionThread` in `xboxkrnl.cpp`). The game thread is the thread that has run a boundary or an idle call; it never blocks on the host.
+    One round is one frame (166667 units of 100 ns) of guest time:
+    - A wait that is not satisfied at once runs one blank round (`ServerTurnstile::WaitRound`: A, C if resumed, B) and checks again, for as
+      many rounds as the timeout stands for, `max(1, ceil(timeout / 166667))`, then returns a timeout. An infinite wait repeats until it is satisfied,
+      a zero timeout is one check without a round, and APCs are handled as before. An absolute timeout is measured against the session clock.
+    - `KeDelayExecutionThread` runs the same number of rounds instead of sleeping; an interval of 0 is still a yield.
+    - A server thread's wait that is not satisfied at once and has a finite timeout returns a timeout at once, and its sleep returns at once. The other
+      server threads are parked while it runs, so no guest time can pass for it: the host sleep would only have waited for a signal that nobody can send,
+      and a timeout is the result that wait has on every copy. An infinite wait of a server thread still blocks on the host and is reported
+      (`LOGW`) once if it takes more than 5 s.
+    - Any other guest thread keeps the host clock for waits and sleeps and logs its first one once (`on the host clock in a session`).
+
+  What it costs: every idle call during a loading wait now hands over to thread C and back, which is two thread switches instead of none.
+  The waits spin from 68 thousand to 14 million calls inside one frame, so loading can be much slower. Not measured yet; no host-time shortcut was added.
 
 Measured on Linux with an earlier build of these fixes, two runs with the same seed and the same scripted input:
 the actor table, RNG table and game counters matched on every frame through frame 6637, including the loading screens.
@@ -106,7 +139,20 @@ Still open, from the same runs and from reading the code:
 - Other host clocks the game may reach are not covered; only the sources listed under the clocks fix follow the frame count.
   Photo mode (`photo_mode.cpp`) still reads the host clock and was not audited for effects on guest state.
   The silent audio output (`audio_silent_output.h`) paces on the host clock but in a session only reads the ring, so it cannot reach voice state.
-- Guest threads still run in parallel, and hashes are taken while they run. Not changed.
+- The waits and sleeps of other guest threads still follow the host clock. The game creates threads through `sub_000F473E` with the
+  start routines `0xF1A31` (the C runtime's thread start, from `sub_000F1AAB`), `0xF4056`, `0x2CDB30`, `0x2D3DA0`, `0x328323` and `0x45E1E6`,
+  besides the three server threads; none of them is a game thread or a server thread, so they are the open part (the first wait of each is logged).
+  A game-thread wait on an object that one of them signals runs server rounds until it does, so the number of rounds that wait takes
+  follows the host speed: not measured, and a source of drift if the rounds change the guest state.
+  The game thread's wait does not hold the dispatcher lock while a round runs, but a guest lock it holds while it waits, and that a server thread
+  needs, hangs the round. Not measured: whether the game thread boots past frame 4 with this.
+- The turnstile above is untested on a real run: whether it makes the server runs per frame equal in two copies is not known.
+  It assumes that the game thread waits for server work only through slot 5 (`sub_002B4660`); a wait on an event or a flag that thread
+  A or B sets, or on C outside slot 5, would hang the game thread. It assumes the server threads take no Direct3D lock and no lock the game
+  thread holds at a boundary or an idle call (the idle call comes from code that may hold a middleware lock). Inside one turn A, B and C
+  are serialised, but a turn's own callbacks and every other guest thread (loaders, movie, audio) still run in parallel.
+  A title thread other than A, B and C that blocks the game thread is not covered. The game thread's own `BlockUntilVerticalBlank` call
+  (`0x11F08B`, `0x13A041`) still waits on the host clock.
 - An online session has no rollback, no reconnect and no resynchronisation: after a desync both sides keep playing their own state.
 - The input delay is fixed for the session, and the frame-advantage sleep is a simple average that has not been tuned.
 

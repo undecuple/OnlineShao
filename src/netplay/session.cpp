@@ -33,6 +33,7 @@
 #include "netplay/title_hooks.h"
 #include "netplay/udp.h"
 #include "runtime_paths.h"
+#include "vblank_compat.h"
 
 namespace openshao::netplay::session {
 namespace fs = std::filesystem;
@@ -301,6 +302,9 @@ void FinishLocked(State& s) {
     if (s.finished || !s.started) return;
     s.finished = true;
     g_active.store(false);
+    // Server threads and the SDK's blank thread go back to the host clock; nobody waits for the turnstile any more.
+    VBlankSessionDriven().store(false);
+    title::ShutdownServerTurnstile();
     session_clock::Stop();  // the process is ending: guest threads that still read the time get the host clock again
     std::string error;
     if (s.net) s.net->Close();  // wakes a frame boundary that is waiting for the peer
@@ -335,6 +339,8 @@ void FinishLocked(State& s) {
         LOGR("netplay: online session finished: %u frames played, %" PRIu64 " waits over 250 ms, %" PRIu64
              " hash comparisons, first desync: %s", s.frame, s.long_waits, compared, first);
     }
+    if (const uint64_t waits = title::ServerTurnstileWaits())
+        LOGR("netplay: server turnstile: %" PRIu64 " game-thread waits (frame boundaries and idle-server calls)", waits);
     LOGR("netplay: %s finished at frame %u, %" PRIu64 " snapshots", s.mode == Mode::Record ? "recording" : s.mode == Mode::Online ? "online session" : "replay", s.frame, s.snapshots);
     logx::Flush();
 }
@@ -360,6 +366,31 @@ void LogRandomDraw(uint32_t caller, uint32_t thread) {
     if (s.rng_log) {
         ProbePause(s);  // a change since the last look is listed before the draw it may cause
         std::fprintf(s.rng_log, "%u %08X %X\n", s.frame, caller, thread);
+    }
+}
+namespace {
+// Server slot counts per (slot, thread), for the "S" lines: 8 slots x 64 thread buckets (thread id % 64).
+std::atomic<uint32_t> g_slot_counts[8][64];
+std::atomic<uint32_t> g_slot_thread[64];
+void FlushServerSlots(FILE* log, uint32_t frame) {
+    for (uint32_t slot = 0; slot < 8; ++slot)
+        for (uint32_t t = 0; t < 64; ++t)
+            if (const uint32_t n = g_slot_counts[slot][t].exchange(0, std::memory_order_relaxed))
+                std::fprintf(log, "S %u %u %X %u\n", frame, slot, g_slot_thread[t].load(std::memory_order_relaxed), n);
+}
+}  // namespace
+void CountServerSlot(uint32_t slot, uint32_t thread) {
+    if (slot >= 8) return;
+    g_slot_thread[thread % 64].store(thread, std::memory_order_relaxed);
+    g_slot_counts[slot][thread % 64].fetch_add(1, std::memory_order_relaxed);
+    // A long frame (a loading wait) also lists its counts every 2^20 runs, so a stall inside one frame shows.
+    static std::atomic<uint32_t> runs{0};
+    if ((runs.fetch_add(1, std::memory_order_relaxed) & 0xFFFFF) != 0xFFFFF) return;
+    auto& s = S();
+    std::unique_lock guard(s.lock, std::try_to_lock);
+    if (guard.owns_lock() && s.rng_log) {
+        FlushServerSlots(s.rng_log, s.frame);
+        std::fflush(s.rng_log);
     }
 }
 void LogProbe(char tag, uint32_t caller, uint32_t thread, uint32_t ecx, uint32_t arg0) {
@@ -478,6 +509,7 @@ bool Start(const fs::path& save_directory, std::string& error) {
     // 1 January 2005 plus the seed in milliseconds), so the two agree.
     session_clock::Start(session_clock::kDefaultBase + uint64_t(s.seed) * 10000);
     g_active.store(true);
+    VBlankSessionDriven().store(true);  // the SDK's blank thread stops writing the guest's blank count and event
     std::atexit([] { Finish(); });
     LOGR("netplay: %s started (hash every %u frames, seed %u)", s.mode == Mode::Record ? "recording" : s.mode == Mode::Online ? "online session" : "replay", s.hash_every, s.seed);
     return true;
@@ -560,6 +592,7 @@ void FrameBoundary() {
         frame = ++s.frame;
         if (s.rng_log) {
             ProbePause(s);  // the state the new frame starts with
+            FlushServerSlots(s.rng_log, boundary);
             std::fflush(s.rng_log);
         }
         if (s.report && s.hash_every && frame % s.hash_every == 0) {
@@ -631,6 +664,9 @@ void FrameBoundary() {
     audio_session::AudioFrameBoundary(frame);
     // Outside the lock: the callback is guest code and may poll input.
     title::SwapBlank(frame);
+    // Last: the middleware's server threads run their turn for this frame while the game thread waits, so their work
+    // sits between the same two game-thread points on every copy. The hash and the dumps above ran while they were parked.
+    title::ServerTurnstileBoundary();
 }
 
 void Finish() {

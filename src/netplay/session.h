@@ -44,6 +44,9 @@ bool LoggingRandom();
 void LogRandomDraw(uint32_t caller, uint32_t thread);
 // Logs one call of a probed guest function when --rng-log is set: "tag frame caller thread ecx arg0".
 void LogProbe(char tag, uint32_t caller, uint32_t thread, uint32_t ecx, uint32_t arg0);
+// Counts one run of a middleware server slot (0-7) on a guest thread; with --rng-log each frame boundary lists the
+// counts of the frame that ended as "S frame slot thread count".
+void CountServerSlot(uint32_t slot, uint32_t thread);
 // Opens the files and publishes frame 0. Called once the save folder is known, before boot.
 bool Start(const std::filesystem::path& save_directory, std::string& error);
 // The game-facing poll: the frame's sample while a session runs, otherwise the live device.

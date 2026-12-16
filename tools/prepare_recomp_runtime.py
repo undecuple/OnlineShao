@@ -12,9 +12,9 @@ def replace_once(text, old, new):
 def adapt_session_clock(text, replace_once):
     """The kernel's time sources follow the netplay session clock (src/netplay/session_clock.h) during a session.
 
-    Only the reported time changes. KeDelayExecutionThread, the timers and the DPC threads keep sleeping on the host
-    clock (Now100ns() in objects.cpp is left alone): a sleep's length is not visible to the guest except through the
-    time sources adapted here.
+    Only the reported time changes. The timers and the DPC threads keep sleeping on the host clock (Now100ns() in
+    objects.cpp is left alone): a sleep's length is not visible to the guest except through the time sources adapted
+    here. Waits and KeDelayExecutionThread follow the server turnstile instead (adapt_session_wait_objects).
     """
     text = '#include "netplay/session_clock.h"\n' + text
     # The millisecond host thread must not overwrite the cells; a session writes them at each frame boundary.
@@ -44,6 +44,78 @@ def adapt_session_clock(text, replace_once):
         '    uint64_t v = ns / 1000000000ull * kPerfFrequency + ns % 1000000000ull * kPerfFrequency / 1000000000ull;\n',
         '    uint64_t v = ns / 1000000000ull * kPerfFrequency + ns % 1000000000ull * kPerfFrequency / 1000000000ull;\n'
         '    if (openshao::netplay::session_clock::ClockActive()) v = openshao::netplay::session_clock::PerformanceCounter();\n')
+    return text
+
+
+def adapt_session_wait_objects(text, replace_once):
+    """Kernel waits follow the netplay server turnstile during a session (src/netplay/session_wait.h).
+
+    Wait() classifies the calling thread. Outside a session, or with the turnstile not armed, it is the SDK's WaitFor.
+    The game thread never blocks on the host: a wait that is not satisfied runs one turnstile round, then checks again,
+    for at most as many rounds as its timeout stands for. A server thread's finite wait ends at once (no guest time
+    passes while the other server threads are parked), an infinite one blocks and reports after 5 s. Any other guest
+    thread keeps the host clock and is reported once. WaitFor with a zero timeout is the single check: it also runs the
+    pending APCs of an alertable wait, as before. It holds the dispatcher lock only while it runs, so a round (which
+    runs guest code that signals and waits) never runs under it.
+    """
+    text = '#include "netplay/session_wait.h"\n' + text
+    text = replace_once(text,
+        'uint32_t Wait(const std::vector<ObjectRef>& objs, bool wait_all, int64_t timeout, bool alertable) {\n'
+        '    SuspendPoint();\n'
+        '    uint32_t r = WaitFor(objs, wait_all, timeout, alertable);\n',
+        '// A wait during a netplay session (src/netplay/session_wait.h).\n'
+        'static uint32_t SessionWait(const std::vector<ObjectRef>& objs, bool wait_all, int64_t timeout, bool alertable) {\n'
+        '    namespace sw = openshao::netplay::session_wait;\n'
+        '    const sw::Role role = sw::ThreadRole();\n'
+        '    if (role == sw::Role::Passthrough) return WaitFor(objs, wait_all, timeout, alertable);\n'
+        '    if (role == sw::Role::Other) {\n'
+        '        sw::NoteOtherThread("waits");\n'
+        '        return WaitFor(objs, wait_all, timeout, alertable);\n'
+        '    }\n'
+        '    if (role == sw::Role::Server) {\n'
+        '        if (timeout != INT64_MAX) return WaitFor(objs, wait_all, 0, alertable);\n'
+        '        uint32_t w = WaitFor(objs, wait_all, -50000000, alertable);  // 5 s\n'
+        '        if (w != kTimeout) return w;\n'
+        '        sw::WarnServerBlocked(objs.empty() || !objs[0] ? 9u : unsigned(objs[0]->type));\n'
+        '        return WaitFor(objs, wait_all, timeout, alertable);\n'
+        '    }\n'
+        '    const uint64_t rounds = sw::WaitRounds(timeout);\n'
+        '    for (uint64_t i = 0;; ++i) {\n'
+        '        uint32_t w = WaitFor(objs, wait_all, 0, alertable);\n'
+        '        if (w != kTimeout || i >= rounds) return w;\n'
+        '        sw::GameRound();\n'
+        '    }\n'
+        '}\n'
+        '\n'
+        'uint32_t Wait(const std::vector<ObjectRef>& objs, bool wait_all, int64_t timeout, bool alertable) {\n'
+        '    SuspendPoint();\n'
+        '    uint32_t r = SessionWait(objs, wait_all, timeout, alertable);\n')
+    return text
+
+
+def adapt_session_wait_delay(text, replace_once):
+    """KeDelayExecutionThread follows the turnstile like a wait (see adapt_session_wait_objects).
+
+    The game thread runs as many rounds as the interval stands for instead of sleeping; a server thread returns at once.
+    An interval of 0 stays a plain yield, and any other thread keeps sleeping on the host clock.
+    """
+    text = '#include "netplay/session_wait.h"\n' + text
+    text = replace_once(text, '    while (now() < deadline) {\n',
+        '    if (const auto role = openshao::netplay::session_wait::ThreadRole();\n'
+        '        role != openshao::netplay::session_wait::Role::Passthrough) {\n'
+        '        namespace sw = openshao::netplay::session_wait;\n'
+        '        if (role == sw::Role::Server) return kSuccess;\n'
+        '        if (role == sw::Role::Game) {\n'
+        '            const uint64_t rounds = sw::WaitRounds(interval);\n'
+        '            for (uint64_t i = 0; i < rounds; ++i) {\n'
+        '                sw::GameRound();\n'
+        '                if (alertable && t && RunApcs(*t)) return kUserApc;\n'
+        '            }\n'
+        '            return kSuccess;\n'
+        '        }\n'
+        '        sw::NoteOtherThread("sleeps");\n'
+        '    }\n'
+        '    while (now() < deadline) {\n')
     return text
 
 
@@ -117,7 +189,10 @@ def main():
         '    using namespace std::chrono;\n')
     (args.out / "dispatch.cpp").write_text(dispatch, encoding="utf-8")
     krnl = (args.sdk / "runtime/kernel/xboxkrnl.cpp").read_text(encoding="utf-8")
-    (args.out / "xboxkrnl.cpp").write_text(adapt_session_clock(krnl, replace_once), encoding="utf-8")
+    krnl = adapt_session_wait_delay(adapt_session_clock(krnl, replace_once), replace_once)
+    (args.out / "xboxkrnl.cpp").write_text(krnl, encoding="utf-8")
+    objects = (args.sdk / "runtime/kernel/objects.cpp").read_text(encoding="utf-8")
+    (args.out / "objects.cpp").write_text(adapt_session_wait_objects(objects, replace_once), encoding="utf-8")
     log = (args.sdk / "runtime/core/log.cpp").read_text(encoding="utf-8")
     log = '#include "diagnostic_privacy.h"\n' + log
     log = replace_once(log, '    va_end(ap);', '    va_end(ap);\n    const auto safe = openshao::privacy::Redact(msg);')
@@ -572,6 +647,12 @@ uint32_t OpenOnDisc(''')
         '// what the library\'s vertical blank interrupt leaves for the title: count, event, callback')
     d3d = replace_once(d3d, '        SetDev(XDK_CDevice_VBlankCount, count);',
         '        SetDev(XDK_CDevice_VBlankCount, count);\n        g_openshao_vblank.Tick();')
+    # In a netplay session the guest's blank count, event and callback follow the frames (src/netplay/title_hooks.cpp);
+    # this thread then only paces the threads that still wait on the clock. Placed before the count is bumped.
+    d3d = replace_once(d3d, '        std::this_thread::sleep_until(next);\n        uint32_t count = Dev(XDK_CDevice_VBlankCount) + 1, swaps = Dev(kDevSwapCount);',
+        '        std::this_thread::sleep_until(next);\n'
+        '        if (openshao::VBlankSessionDriven().load()) { g_openshao_vblank.Tick(); continue; }\n'
+        '        uint32_t count = Dev(XDK_CDevice_VBlankCount) + 1, swaps = Dev(kDevSwapCount);')
     d3d = replace_once(d3d, 'HLE_STDCALL(D3DDevice_BlockUntilVerticalBlank, 0) {\n    std::this_thread::sleep_for(std::chrono::milliseconds(16));',
         'HLE_STDCALL(D3DDevice_BlockUntilVerticalBlank, 0) {\n'
         '    if constexpr (kVBlank) g_openshao_vblank.WaitNext();\n'

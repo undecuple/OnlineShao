@@ -43,6 +43,14 @@ extern "C" void __imp__sub_000F490E(X86Context& ctx, uint8_t*) {
 }
 extern "C" void __imp__sub_0015A430(X86Context&, uint8_t*) {}
 extern "C" void __imp__sub_00143450(X86Context&, uint8_t*) {}
+extern "C" void __imp__sub_002BB710(X86Context&, uint8_t*) {}
+// The server threads' creator, entries and thread-control wrappers (the server turnstile's hooks).
+extern "C" void __imp__sub_002B4A80(X86Context&, uint8_t*) {}
+extern "C" void __imp__sub_002B4940(X86Context&, uint8_t*) {}
+extern "C" void __imp__sub_002B49C0(X86Context&, uint8_t*) {}
+extern "C" void __imp__sub_002B4570(X86Context&, uint8_t*) {}
+extern "C" void __imp__sub_000F43CC(X86Context&, uint8_t*) {}
+extern "C" void __imp__sub_000F43F2(X86Context&, uint8_t*) {}
 extern "C" void __imp__sub_00143550(X86Context&, uint8_t*) {}
 namespace logx {
 void Write(Level, const char*, ...) {}
