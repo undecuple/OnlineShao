@@ -118,9 +118,16 @@ std::string MetadataJson(const std::map<std::string, std::string>& conditions, u
     }
     return json + "}}";
 }
+// A session always has ports 0 and 1 (players 1 and 2) connected and ports 2 and 3 empty. The live connection
+// state follows device reconnects every 750 ms and the XPP poller every 250 ms, and the game reacts
+// to insertions, so a live mask made the same input reach different states.
+constexpr unsigned kSessionPorts = 2;
 FrameSample LiveSample(input::Pad (*live)(int)) {
     FrameSample sample{};
-    for (unsigned port = 0; port < kPorts; ++port) sample[port] = FromPad(live(int(port)));
+    for (unsigned port = 0; port < kSessionPorts; ++port) {
+        sample[port] = FromPad(live(int(port)));
+        sample[port].connected = 1;
+    }
     return sample;
 }
 uint32_t ImageEnd() {
