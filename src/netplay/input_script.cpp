@@ -52,31 +52,38 @@ bool ParseInputScript(std::istream& in, InputScript& script, std::string& error)
     unsigned number = 0;
     for (std::string line; std::getline(in, line);) {
         ++number;
+        if (number == 1 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);  // UTF-8 byte order mark
         if (const auto hash = line.find('#'); hash != std::string::npos) line.resize(hash);
         std::istringstream words(line);
         std::string frames, second, controls, extra;
         if (!(words >> frames)) continue;
-        const auto fail = [&] { error = "input script line " + std::to_string(number) + " is not valid"; return false; };
-        if (!(words >> second)) return fail();
+        const auto fail = [&](const std::string& why) {
+            error = "input script line " + std::to_string(number) + " is not valid: " + why;
+            return false;
+        };
+        if (!(words >> second)) return fail("expected a port or end after the frame");
         words >> controls;
         const std::string_view text = frames;
         const auto dash = text.find('-');
         long long first = 0, last = 0;
-        if (!Number(text.substr(0, dash), 0, UINT32_MAX, first)) return fail();
+        if (!Number(text.substr(0, dash), 0, UINT32_MAX, first)) return fail("bad frame number");
         if (dash == std::string_view::npos) last = first;
-        else if (!Number(text.substr(dash + 1), first, UINT32_MAX, last)) return fail();
+        else if (!Number(text.substr(dash + 1), first, UINT32_MAX, last)) return fail("bad frame range");
         if (second == "end") {
-            if (dash != std::string_view::npos || !controls.empty() || first == 0) return fail();
+            if (dash != std::string_view::npos || !controls.empty() || first == 0)
+                return fail("end takes one frame above 0 and nothing after it");
             script.end = uint32_t(first);
             continue;
         }
         long long port = 0;
-        if (!Number(second, 0, 1, port) || controls.empty() || (words >> extra)) return fail();
+        if (!Number(second, 0, 1, port)) return fail("the port must be 0 or 1");
+        if (controls.empty() || (words >> extra)) return fail("expected one control list without spaces");
         ScriptRange range{uint32_t(first), uint32_t(last), unsigned(port), {}};
         std::string_view rest = controls;
         while (!rest.empty()) {
             const auto plus = rest.find('+');
-            if (!Control(rest.substr(0, plus), range.pad, range.axes)) return fail();
+            const auto name = rest.substr(0, plus);
+        if (!Control(name, range.pad, range.axes)) return fail("unknown control or stick value '" + std::string(name) + "'");
             rest = plus == std::string_view::npos ? std::string_view{} : rest.substr(plus + 1);
         }
         script.ranges.push_back(range);
