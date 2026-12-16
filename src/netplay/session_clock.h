@@ -3,7 +3,8 @@
 
 // The guest's clocks during a netplay session. The game's time sources (KeQueryInterruptTime, KeQuerySystemTime,
 // KeQueryPerformanceCounter, rdtsc and the KeTickCount, KeInterruptTime and KeSystemTime cells) follow the frame
-// count instead of the host clock, so a movie or a timer of fixed length takes the same number of frames on every run.
+// count (or V, below) instead of the host clock, so a movie or a timer of fixed length takes the same number of frames
+// on every run.
 //
 //   T(frame, step) = base + frame * kFrame100ns + step      (100 ns units)
 //
@@ -15,8 +16,11 @@
 // Counters that count from boot (interrupt time, performance counter, rdtsc, tick count) use T - base, the time since
 // frame 0; only the system time is an absolute date.
 //
-// Only reported time follows frames. Waits (KeDelayExecutionThread, timers, DPCs) keep sleeping on the host clock:
-// a sleep's length is not observable by the guest except through the time sources above, which are all covered.
+// In a scheduled session (guest_run.h) time follows V instead: the guest scheduler's virtual clock, which moves by one
+// quantum at a time (see SetVirtual below). T(V, step) = base + V + step, and the step is capped below the quantum.
+// Without the scheduler, time follows frames as above, and waits (KeDelayExecutionThread, timers, DPCs) keep sleeping on
+// the host clock: a sleep's length is not observable by the guest except through the time sources above, which are
+// all covered.
 namespace openshao::netplay::session_clock {
 inline constexpr uint64_t kUnitsPerSecond = 10000000;   // 100 ns units
 inline constexpr uint64_t kFrame100ns = 166667;         // one 60 Hz frame
@@ -43,13 +47,29 @@ void Start(uint64_t base);
 void Stop();
 // A frame boundary passed: `frame` is the number of boundaries so far. Writes the cells.
 void SetFrame(uint32_t frame);
-// The cells are written at Start, at each SetFrame, and when the writer is registered while the clock runs.
+// The cells are written at Start, at each SetFrame (frame mode), at each change of V (virtual mode), and when the
+// writer is registered while the clock runs.
 void SetCellWriter(CellWriter writer);
+
+// Virtual mode: the guest scheduler's V, `elapsed` 100 ns units since the session base, replaces the frame count as the
+// guest's time. A thread's reads return elapsed + step, the step starting at 0 whenever `elapsed` changes and
+// growing by kReadStep per read up to `max_step` (the quantum minus 1, so a read never reaches the next quantum's V).
+// SetVirtual writes the cells from `elapsed` whenever it changes. SetFrame keeps counting Frame() but no longer moves
+// the guest's time or the cells.
+void SetVirtual(uint64_t elapsed, uint64_t max_step);
+// Back to frame mode.
+void ClearVirtual();
+// A read whose step is already at the cap calls the hook (not re-entrantly) and reads again: the scheduler's quantum
+// then moves V on, so a guest loop that spins on a time source cannot hold the run token forever. The hook runs
+// with no clock lock held, and the callers of the reads hold no host lock.
+using CapHook = void (*)();
+void SetCapHook(CapHook hook);
 
 // True from Start until Stop. One relaxed atomic load.
 bool ClockActive();
 uint32_t Frame();
 Cells CellsAt(uint32_t frame);
+Cells CellsAtElapsed(uint64_t elapsed100ns);  // the cells for `elapsed` units since the session base
 
 // Each read below takes the calling thread's next step (see above); call them only while ClockActive().
 uint64_t Now100ns();           // system time, 100 ns since 1601

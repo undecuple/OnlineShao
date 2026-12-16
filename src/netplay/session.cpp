@@ -24,6 +24,7 @@
 #include "mods/sha256.h"
 #include "netplay/audio_session.h"
 #include "netplay/frame_input.h"
+#include "netplay/guest_run.h"
 #include "netplay/input_script.h"
 #include "netplay/lockstep.h"
 #include "netplay/recording.h"
@@ -302,6 +303,10 @@ void FinishLocked(State& s) {
     if (s.finished || !s.started) return;
     s.finished = true;
     g_active.store(false);
+    // Every guest thread that waits for the scheduler's token returns and runs on the host clock again (this also runs
+    // on the watchdog and atexit threads, which are not scheduled).
+    guest_run::LogStats("end");
+    guest_run::Stop();
     // Server threads and the SDK's blank thread go back to the host clock; nobody waits for the turnstile any more.
     VBlankSessionDriven().store(false);
     title::ShutdownServerTurnstile();
@@ -419,7 +424,10 @@ bool Start(const fs::path& save_directory, std::string& error) {
         if (s.mode == Mode::Off || s.started) return true;
         settings = s.settings;
     }
-    const auto conditions = Conditions(save_directory);
+    auto conditions = Conditions(save_directory);
+    // A non-default T_q or Q changes V's progression, so the timers, the blanks and every draw: the peers and a replay must
+    // match. Default values add no key, so today's recordings still replay and default peers still match.
+    if (const std::string quantum = guest_run::QuantumCondition(); !quantum.empty()) conditions["guest_quantum"] = quantum;
     // The handshake can take minutes: it runs before the lock, so a poller is not stalled meanwhile.
     uint32_t online_seed = 0;
     if (settings.online != Online::Off && !Connect(settings, conditions, s, online_seed, error)) return false;
@@ -459,6 +467,9 @@ bool Start(const fs::path& save_directory, std::string& error) {
             const auto& recorded = meta.At("conditions");
             if (!recorded.Has(key) || recorded.At(key).Text() != value) mismatched += (mismatched.empty() ? "" : ", ") + key;
         }
+        // A recording made with a non-default T_q or Q does not replay under the defaults.
+        if (!conditions.count("guest_quantum") && meta.At("conditions").Has("guest_quantum"))
+            mismatched += (mismatched.empty() ? "" : ", ") + std::string("guest_quantum");
         if (!mismatched.empty()) { error = "replay conditions differ from the recording: " + mismatched; return false; }
         if (!s.reader.Frames()) { error = "the recording has no frames"; return false; }
         s.hash_every = s.settings.hash_every ? s.settings.hash_every : unsigned(meta.At("hash_every").Number());
@@ -508,8 +519,11 @@ bool Start(const fs::path& save_directory, std::string& error) {
     // The guest's clocks follow the frame count from here on. Frame 0 is the date GetSystemTime reports (title_hooks.cpp:
     // 1 January 2005 plus the seed in milliseconds), so the two agree.
     session_clock::Start(session_clock::kDefaultBase + uint64_t(s.seed) * 10000);
+    guest_run::Start(session_clock::kDefaultBase + uint64_t(s.seed) * 10000);  // V is the same system time
     g_active.store(true);
-    VBlankSessionDriven().store(true);  // the SDK's blank thread stops writing the guest's blank count and event
+    // The SDK's blank thread stops writing guest memory and running the callback: under the guest scheduler the blanks run on
+    // V (guest_run.h), on the opt-out path once per Swap (title::SwapBlank). CreateDevice then allocates the argument block.
+    VBlankSessionDriven().store(true);
     std::atexit([] { Finish(); });
     LOGR("netplay: %s started (hash every %u frames, seed %u)", s.mode == Mode::Record ? "recording" : s.mode == Mode::Online ? "online session" : "replay", s.hash_every, s.seed);
     return true;
@@ -647,7 +661,10 @@ void FrameBoundary() {
             FinishLocked(s);
         }
         // The new frame's sample is published, so its time starts now (this also writes the kernel's time cells).
-        if (!exit) session_clock::SetFrame(frame);
+        if (!exit) {
+            session_clock::SetFrame(frame);
+            if (frame % 600 == 0) guest_run::LogStats("frame");
+        }
     }
     if (exit) {
         if (exit_code) {
@@ -662,10 +679,19 @@ void FrameBoundary() {
     // are guest code. The calling thread is the one that ends the frame, so they run between the same two frames on
     // every copy.
     audio_session::AudioFrameBoundary(frame);
-    // Outside the lock: the callback is guest code and may poll input.
-    title::SwapBlank(frame);
-    // Last: the middleware's server threads run their turn for this frame while the game thread waits, so their work
-    // sits between the same two game-thread points on every copy. The hash and the dumps above ran while they were parked.
+    if (guest_run::Active()) {
+        // Under the guest scheduler the presentation waits for the next vertical blank on V (interval 1, as CreateDevice
+        // logs), whose count, event, callback and controller ports the scheduler runs (guest_run.h). An unscheduled caller
+        // (host tests) returns at once.
+        guest_run::BlankWait();
+    } else {
+        // Outside the lock: the callback is guest code and may poll input.
+        title::SwapBlank(frame);
+    }
+    // Last, on the opt-out path only: the middleware's server threads run their turn for this frame while the game thread
+    // waits, so their work sits between the same two game-thread points on every copy. Under the guest scheduler the
+    // turnstile is off and the hash, the dumps and the lockstep wait above ran on the token holder with every other
+    // guest thread parked in the scheduler, and the blanks, timers and DPCs run on V.
     title::ServerTurnstileBoundary();
 }
 

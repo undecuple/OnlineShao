@@ -1,5 +1,6 @@
 #pragma once
 #include "cpu/x86_ops.h"
+#include "../netplay/guest_run_hook.h"
 #include <atomic>
 #include <string_view>
 namespace openshao::mods {
@@ -12,6 +13,7 @@ constexpr uint32_t FunctionAddress(std::string_view name) {
     return address;
 }
 inline void RunRoutine(uint32_t address,X86Context& ctx,uint8_t* base,X86Func* original) {
+    ::openshao::netplay::guest_run::CountRoutine();  // a quantum of routine entries is the timer interrupt
     const auto* route=CurrentRoutines.load(std::memory_order_acquire);
     if(route&&address<route->limit&&route->flags[address])InvokeRouted(address,ctx,base,original);
     else original(ctx,base);

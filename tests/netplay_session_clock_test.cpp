@@ -169,6 +169,70 @@ void Writes() {
     Check(g_writes == 2, "a stopped clock writes nothing");
     SetCellWriter(nullptr);
 }
+
+unsigned g_hook_calls = 0;
+uint64_t g_hook_elapsed = 0;
+void Hook() {
+    ++g_hook_calls;
+    if (g_hook_elapsed) SetVirtual(g_hook_elapsed, 30);  // the scheduler moving V on
+}
+
+void Virtual() {
+    g_writes = 0;
+    SetCellWriter(Write);
+    Start(kBase);
+    SetFrame(5);
+    SetVirtual(1000000, 30);
+    Check(g_written.system == kBase + 1000000 && g_written.interrupt == 1000000 && g_written.tick_ms == 100,
+          "SetVirtual writes the cells from elapsed");
+    Check(Now100ns() == kBase + 1000000, "the first read in virtual mode is elapsed + 0");
+    Check(Elapsed100ns() == 1000010, "each read steps by 10");
+    Check(PerformanceCounter() == ToTicks(1000020, kPerformanceHz), "every source shares the step");
+    Check(Tsc() == ToTicks(1000030, kTscHz), "the step stops at max_step");
+    Check(Frame() == 5, "Frame() holds in virtual mode");
+
+    unsigned writes = g_writes;
+    SetFrame(6);
+    Check(Frame() == 6 && g_writes == writes, "SetFrame in virtual mode keeps Frame() and writes no cells");
+    Check(Elapsed100ns() == 1000030, "SetFrame changes no reading in virtual mode");
+
+    SetVirtual(2000000, 30);
+    Check(Elapsed100ns() == 2000000, "the step resets when elapsed changes");
+    Check(g_written.interrupt == 2000000, "a new elapsed writes the cells");
+    writes = g_writes;
+    SetVirtual(2000000, 30);
+    Check(g_writes == writes, "the same elapsed writes no cells");
+    Check(Elapsed100ns() == 2000010, "the same elapsed keeps the step");
+
+    // A thread that has not read yet starts at step 0 whatever other threads read.
+    uint64_t other = 0;
+    std::thread([&] { other = Elapsed100ns(); }).join();
+    Check(other == 2000000, "a second thread has its own step");
+
+    // The cap hook: called once at the cap, and the next read sees the new V.
+    SetVirtual(3000000, 30);
+    SetCapHook(Hook);
+    g_hook_calls = 0;
+    g_hook_elapsed = 0;
+    uint64_t last = 0;
+    for (int i = 0; i < 4; ++i) last = Elapsed100ns();  // steps 0, 10, 20, 30
+    Check(last == 3000030 && g_hook_calls == 0, "the hook is not called before the cap");
+    last = Elapsed100ns();
+    Check(g_hook_calls == 1 && last == 3000030, "a read at the cap calls the hook once and reads on");
+    g_hook_elapsed = 4000000;
+    last = Elapsed100ns();
+    Check(g_hook_calls == 2 && last == 4000000, "the next read sees the V the hook set");
+    Check(Elapsed100ns() == 4000010, "and steps on from it");
+    SetCapHook(nullptr);
+
+    ClearVirtual();
+    Check(Elapsed100ns() == uint64_t(6) * 166667, "ClearVirtual returns to frames");
+    SetFrame(7);
+    Check(Elapsed100ns() == uint64_t(7) * 166667, "frame mode follows the frame count again");
+    Check(g_written.interrupt == uint64_t(7) * 166667, "frame mode writes the cells again");
+    Stop();
+    SetCellWriter(nullptr);
+}
 }  // namespace
 
 int main() {
@@ -179,6 +243,7 @@ int main() {
     Steps();
     Units();
     Writes();
+    Virtual();
     if (failures) { std::printf("%u failures\n", failures); return 1; }
     std::printf("ok\n");
     return 0;

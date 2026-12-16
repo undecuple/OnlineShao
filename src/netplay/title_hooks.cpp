@@ -2,6 +2,7 @@
 #include "core/log.h"
 #include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
+#include "netplay/guest_run.h"
 #include "netplay/session.h"
 #include "netplay/server_turnstile.h"
 #include "netplay/session_wait.h"
@@ -69,7 +70,8 @@ thread_local bool swap_blank = false;
 
 // The SDK calls the callback from a free-running 16.667 ms host thread. The callback counts blanks
 // (0x637B20), and loading loops draw only when that count changes, so the number of loading frames
-// followed the host clock. In a session the callback runs once per Swap on the guest thread instead.
+// followed the host clock. On the opt-out path (OPENSHAO_NETPLAY_SCHEDULER=0) the callback runs once per Swap on the
+// guest thread instead. Under the guest scheduler the blanks come from V (guest_run.h) and session.cpp does not call this.
 void SwapBlank(uint32_t frame) {
     std::lock_guard guard(blank_lock);
     if (!blank_info) blank_info = mem::AllocSystem(12);
@@ -151,16 +153,25 @@ void WarnServerBlocked(unsigned type) {
     LOGW("netplay: server thread %s (guest thread %X) has waited over 5 s without a timeout on a %s object (type %u)",
          RoleName(), CurrentThreadId(), type < 10 ? names[type] : "unknown", type);
 }
+
+void ReportLongGameWait(unsigned index, unsigned count, unsigned type, uint32_t guest, int32_t signal, int64_t timeout) {
+    static std::atomic<unsigned> reported{0};
+    if (index == 0 && reported.fetch_add(1) >= 4) return;  // the first four long waits
+    static const char* const names[] = {"event", "semaphore", "mutant", "timer", "thread", "file", "symlink", "device", "queue", "other"};
+    LOGW("netplay: game thread %X wait unsatisfied after 100000 server rounds: object %u of %u, %s (type %u) at %08X, "
+         "signal %d, timeout %lld", CurrentThreadId(), index, count, type < 10 ? names[type] : "unknown", type, guest, signal,
+         (long long)timeout);
+}
 }  // namespace openshao::netplay::session_wait
 
 X86_EXTERN_FUNC(__imp__sub_00119030);
 X86_FUNC(sub_00119030) {
     using namespace openshao::netplay;
-    // Active, not Requested: before Start and after Finish the host thread's blank counts again.
-    if (!session::Active() || title::swap_blank) { __imp__sub_00119030(ctx, base); return; }
-    // Drops the host thread's blank. esp points at the return address, so += 4 pops only that: it assumes a
-    // cdecl callee that leaves its one argument to the caller. The callee's ret is unverified (a stdcall
-    // "ret 4" would need += 8).
+    // Active, not Requested: before Start and after Finish the host thread's blank counts again. Under the guest
+    // scheduler the blanks on V call this on the token holder (ScheduledId), which passes.
+    if (!session::Active() || title::swap_blank || guest_run::ScheduledId()) { __imp__sub_00119030(ctx, base); return; }
+    // Drops an unscheduled host caller's blank. esp points at the return address, so += 4 pops only that: the callee
+    // is cdecl and returns with a plain `ret` (0x119060 in the generated code), so it leaves its one argument to the caller.
     ctx.esp += 4;
 }
 
@@ -233,10 +244,15 @@ X86_FUNC(sub_002B4A80) {
     using namespace openshao::netplay;
     // Without the thread-creation function the original creates nothing and returns 0.
     if (!session::Active() || !kernel::R32(title::ThreadCreateFunction)) { __imp__sub_002B4A80(ctx, base); return; }
-    title::Turnstile().Expect();
-    openshao::VBlankWaitHook().store(&title::ServerBlankWait, std::memory_order_release);
+    // Under the guest scheduler the turnstile stays off: the server threads are scheduled threads, and the vertical
+    // blank wait hook is guest_run::BlankWait, which Start installed.
+    const bool turnstile = !guest_run::Active();
+    if (turnstile) {
+        title::Turnstile().Expect();
+        openshao::VBlankWaitHook().store(&title::ServerBlankWait, std::memory_order_release);
+    }
     __imp__sub_002B4A80(ctx, base);
-    if (ctx.eax != 0) title::Turnstile().Unexpect();
+    if (turnstile && ctx.eax != 0) title::Turnstile().Unexpect();
 }
 
 // The three thread entries. Each registers its guest thread with the turnstile while its loop runs. C also parks at

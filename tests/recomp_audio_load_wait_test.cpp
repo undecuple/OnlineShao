@@ -1,8 +1,15 @@
 #include "kernel/kernel.h"
+#include "core/log.h"
 #include "netplay/session_clock.h"
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+
+// guest_run.cpp (linked for the scheduler glue audio_load_wait.cpp calls) logs through the runtime's logger.
+namespace logx {
+void Write(Level, const char*, ...) {}
+void Flush() {}
+}  // namespace logx
 
 namespace {
 alignas(64) std::array<uint8_t, 0x10000> guest{};

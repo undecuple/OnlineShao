@@ -1,4 +1,5 @@
 #include "kernel/kernel.h"
+#include "netplay/guest_run.h"
 #include "netplay/session_clock.h"
 #include <chrono>
 #include <thread>
@@ -30,7 +31,11 @@ X86_FUNC(sub_00123920) {
         // A long read yields to the audio loop once per simulation interval.
         if (status == 0) break;
         if (framed ? ++polls >= kSessionPolls : std::chrono::steady_clock::now() >= deadline) break;
-        std::this_thread::sleep_for(std::chrono::microseconds(250));
+        // Under the guest scheduler the thread that advances the read must get the token: sleep on V, not the host.
+        if (const uint32_t sid = openshao::netplay::guest_run::ScheduledId())
+            openshao::netplay::guest_run::Sleep(sid, 2500);  // 250 us in 100 ns units
+        else
+            std::this_thread::sleep_for(std::chrono::microseconds(250));
     }
     ctx.esp += 4;
 }

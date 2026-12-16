@@ -2,6 +2,9 @@
 #include <cstdint>
 #include "netplay/session_clock.h"
 
+// The opt-out path only (OPENSHAO_NETPLAY_SCHEDULER=0). Under the guest scheduler (guest_run.h) the turnstile is not armed,
+// ThreadRole() is Passthrough, and kernel waits and sleeps are scheduler switch points instead.
+//
 // Kernel waits and sleeps during a netplay session (docs/NETPLAY.md, "Server turnstile"). The server turnstile parks the
 // middleware's server threads between turns, so a guest wait that only a server thread would end must not block the
 // game thread on the host: it runs server rounds instead. The adapted runtime (tools/prepare_recomp_runtime.py:
@@ -27,6 +30,9 @@ void NoteOtherThread(const char* what);
 // Role::Server: an infinite wait on the object type `type` (kernel ObjType as a number) blocked for more than 5 s.
 // Logged once per thread.
 void WarnServerBlocked(unsigned type);
+// Role::Game: a wait has run 100000 rounds without being satisfied. Logs the waited object (index of count objects,
+// its kernel ObjType, guest address and signal state) once per object index for the first such wait.
+void ReportLongGameWait(unsigned index, unsigned count, unsigned type, uint32_t guest, int32_t signal, int64_t timeout);
 
 // A wait that gets no more than this many rounds is "unbounded".
 inline constexpr uint64_t kUnboundedRounds = UINT64_MAX;

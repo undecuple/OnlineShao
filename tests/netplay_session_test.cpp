@@ -84,7 +84,14 @@ std::filesystem::path Mods() { return root / "mods"; }
 }
 
 int main(int argc, char** argv) {
-    root = fs::path(argc > 1 ? argv[1] : ".") / "netplay-session-test";
+    // This test checks the opt-out path's frame blanks and hooks; the scheduler's blanks are tested in
+    // netplay_guest_run_test.
+#ifdef _WIN32
+    _putenv_s("OPENSHAO_NETPLAY_SCHEDULER", "0");
+#else
+    setenv("OPENSHAO_NETPLAY_SCHEDULER", "0", 1);
+#endif
+    root =fs::path(argc > 1 ? argv[1] : ".") / "netplay-session-test";
     std::error_code ec;
     fs::remove_all(root, ec);
     fs::create_directories(root / "saves");

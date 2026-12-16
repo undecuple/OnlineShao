@@ -7,12 +7,19 @@
 
 namespace openshao {
 
-// A netplay session drives the guest's vertical blanks from its frames. While this is set, the SDK's host
-// blank thread only paces threads that wait on the clock; it no longer writes the device's blank count or event
-// or calls the title's callback (the session does that at the end of each Swap).
+// A netplay session drives the guest's vertical blanks itself. While this is set, the SDK's host blank thread only
+// paces threads that wait on the clock; it no longer writes the device's blank count or event or calls the title's
+// callback. Under the guest scheduler the blanks come from V (VBlankRunHook, run by the token holder); on the opt-out
+// path the session does it at the end of each Swap.
 inline std::atomic<bool>& VBlankSessionDriven() {
     static std::atomic<bool> driven{false};
     return driven;
+}
+// Set by the adapted D3D runtime at CreateDevice: one vertical blank on the calling guest thread, which holds the run token
+// (end = false: count, event, callback; end = true: the event's reset). The guest scheduler calls it on V (netplay/guest_run.h).
+inline std::atomic<void (*)(bool end)>& VBlankRunHook() {
+    static std::atomic<void (*)(bool)> hook{nullptr};
+    return hook;
 }
 // Called first by VBlankClock::WaitNext; returns true when it waited for the calling thread (the session's
 // server turnstile does that for the middleware threads), false to wait on the host clock.

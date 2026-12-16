@@ -5,7 +5,10 @@
 //   Outside a session  the device thread calls Render, as before.
 //   In a session       session.cpp calls AudioFrameBoundary(frame) -> SessionFrameHook on the thread that ends the frame.
 //                      It renders one game frame of output (800 frames at 48000 Hz, exact for any rate) into a ring and
-//                      hands the completion callbacks that render produced to the "dsound" host thread, waiting for them.
+//                      runs the completion callbacks that render produced. Under the guest scheduler it runs them on
+//                      the boundary thread, which holds the run token (SessionRunInline). Without it (the opt-out) it
+//                      hands them to the "dsound" host thread and waits for them (SessionHandOff).
+//                      In a scheduled session no hand-off is ever pending: the "dsound" thread runs nothing there.
 //                      The device thread only copies from the ring (silence on underrun, oldest audio dropped past
 //                      about 8 game frames) and never changes voice state.
 //
@@ -78,8 +81,8 @@ void FinishHandoff() {
 //  - the host thread takes g_lock only to read the hand-off and releases it before it runs the callbacks;
 //  - g_handoff_lock is held only to set and test one flag, never across a wait on anything else.
 // The callbacks must not wait for the thread that ends the frame. The title's own audio callbacks only mark packets and
-// queue the next one. The boundary does run inside D3DDevice_Swap, which holds the D3D runtime's lock: a callback that
-// called Direct3D would wait for it. None is known to.
+// queue the next one. The boundary runs inside D3DDevice_Swap but no longer under the D3D runtime's lock (the adapted
+// Swap releases it before FrameBoundary): a callback that blocks in the scheduler leaves no lock held.
 void SessionHandOff() {
     {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -94,6 +97,23 @@ void SessionHandOff() {
     g_handoff_cv.wait(wait, [] { return g_handoff_finished.load(); });  // no timeout: the wait must not depend on the host clock
 }
 
+// Under the guest scheduler the callbacks run on the boundary thread itself, as guest code at depth 2 holding the run
+// token: a hand-off would make the "dsound" host thread run guest code in parallel with the holder. Like
+// DirectSoundDoWork, it takes the finished packets under g_lock and runs them after releasing it.
+void SessionRunInline() {
+    std::vector<Done> done;
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        done.assign(g_done.begin(), g_done.end());
+        g_done.clear();
+    }
+    if (done.empty()) return;
+    auto& ctx = kernel::CurrentContext();
+    const auto saved = ctx;
+    Run(ctx, done);
+    ctx = saved;
+}
+
 // session.cpp's frame boundary, once per game frame, with no guest audio lock held.
 void SessionFrameHook(uint64_t frame) {
     if (!SessionAudio()) return;
@@ -104,5 +124,7 @@ void SessionFrameHook(uint64_t frame) {
     }
     g_session_last_frame = frame;
     RenderSessionFrame();
-    if (!g_title_pumps.load()) SessionHandOff();
+    if (g_title_pumps.load()) return;
+    if (openshao::netplay::guest_run::Active()) SessionRunInline();
+    else SessionHandOff();
 }

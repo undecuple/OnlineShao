@@ -83,6 +83,9 @@ def adapt_session_wait_objects(text, replace_once):
         '    for (uint64_t i = 0;; ++i) {\n'
         '        uint32_t w = WaitFor(objs, wait_all, 0, alertable);\n'
         '        if (w != kTimeout || i >= rounds) return w;\n'
+        '        if (i == 100000)\n'
+        '            for (size_t k = 0; k < objs.size(); ++k)\n'
+        '                if (objs[k]) sw::ReportLongGameWait(unsigned(k), unsigned(objs.size()), unsigned(objs[k]->type), objs[k]->guest, objs[k]->signal, timeout);\n'
         '        sw::GameRound();\n'
         '    }\n'
         '}\n'
@@ -122,12 +125,14 @@ def adapt_session_wait_delay(text, replace_once):
 def adapt_audio_session(text, replace_once):
     """The DirectSound mixer advances by frames during a netplay session (src/netplay/audio_frames.h).
 
-    In a session the frame boundary renders one game frame of output and hands the packet completion callbacks it produced
-    to the "dsound" host thread (src/audio_session_runtime.inl); the sound device only reads a ring buffer, and the host
-    thread's steady_clock fallback never runs. Outside a session nothing changes. Apply this after adapt_audio: every
+    In a session the frame boundary renders one game frame of output and runs the packet completion callbacks it produced
+    (src/audio_session_runtime.inl): on the boundary thread itself under the guest scheduler, which holds the run token, or
+    handed to the "dsound" host thread on the opt-out path. The sound device only reads a ring buffer, and the host
+    thread's steady_clock fallback never runs; under the scheduler no hand-off is ever pending, so that thread only
+    continues. Outside a session nothing changes. Apply this after adapt_audio: every
     anchor below is SDK text that adapt_audio leaves alone.
     """
-    text = ('#include "netplay/audio_frames.h"\n#include "netplay/audio_session.h"\n'
+    text = ('#include "netplay/audio_frames.h"\n#include "netplay/audio_session.h"\n#include "netplay/guest_run.h"\n'
             '#include "netplay/session_clock.h"\n#include <mutex>\n' + text)
     # The helpers sit before Start(), which uses them, inside the anonymous namespace.
     text = replace_once(text, 'void Start() {\n    if (g_started) return;\n',
@@ -171,6 +176,436 @@ def adapt_audio_session(text, replace_once):
     return text
 
 
+def adapt_scheduler_threads(text, replace_once):
+    """Guest threads are scheduled by the netplay guest scheduler during a session (src/netplay/guest_run.h).
+
+    Only threads made by CreateThread while the scheduler is active are scheduled: the main thread and every
+    PsCreateSystemThread thread. A new thread tells the scheduler at creation (OnCreate, by the creator, which is the
+    token holder or the host main thread at boot), waits for the token in its first call (Enter) and passes it on when
+    it exits. StartHostThread threads ("dpc", "vertical blank", "dsound") are not scheduled: they keep the SDK behaviour
+    and take their ids from a separate range, so a host-timed thread creation cannot shift the ids that guest threads
+    see. Suspend and resume are scheduler calls; t.suspend stays the guest-visible count. Suspending another thread
+    stops it at its last switch point (it is not running, only the holder runs) where the SDK stops it at its next
+    SuspendPoint; both are deterministic. A self-suspend yields until resumed. QueueApc wakes the target, which also
+    ends an alertable sleep. Outside a session every added call returns at once.
+    """
+    text = '#include "netplay/guest_run.h"\n' + text
+    ga = 'openshao::netplay::guest_run::'
+    text = replace_once(text, 'std::atomic<uint32_t> g_next_id{0x10};\n',
+        'std::atomic<uint32_t> g_next_id{0x10};\n'
+        '// Host threads that run guest code take their ids from their own range in a session: the "dpc" thread is made\n'
+        '// lazily, at a host-timed moment, and must not shift the ids of the guest threads made after it.\n'
+        'std::atomic<uint32_t> g_next_host_id{0x40000010};\n')
+    text = replace_once(text, '    t->id = g_next_id.fetch_add(4);\n    SetupGuestBlocks(*t, 0x20000, 0x100);\n',
+        f'    if ({ga}Active() && !{ga}ScheduledId())\n'
+        '        LOGR("netplay: host thread \\"%s\\" made off the run token: its guest blocks come at a host-timed moment", name);\n'
+        f'    t->id = {ga}Active() ? g_next_host_id.fetch_add(4) : g_next_id.fetch_add(4);\n'
+        '    SetupGuestBlocks(*t, 0x20000, 0x100);\n')
+    text = replace_once(text, '    if (suspended) t->suspend = 1;\n',
+        '    if (suspended) t->suspend = 1;\n'
+        f'    {ga}OnCreate(t->id, suspended);\n')
+    text = replace_once(text,
+        '        {\n'
+        '            std::unique_lock<std::mutex> lock(t->apc_lock);\n'
+        '            t->resume_cv.wait(lock, [&] { return t->suspend.load() <= 0; });\n'
+        '        }\n',
+        f'        if ({ga}Adopted(t->id)) {ga}Enter(t->id);  // a suspended thread gets the token once it is resumed\n'
+        '        else {\n'
+        '            std::unique_lock<std::mutex> lock(t->apc_lock);\n'
+        '            t->resume_cv.wait(lock, [&] { return t->suspend.load() <= 0; });\n'
+        '        }\n')
+    text = replace_once(text,
+        '        LOGI("thread %X returned %08X", t->id, code);\n        MarkExited(*t, code);\n        Unregister(t.get());\n',
+        '        LOGI("thread %X returned %08X", t->id, code);\n        MarkExited(*t, code);\n        Unregister(t.get());\n'
+        f'        {ga}Exit(t->id);\n')
+    text = replace_once(text,
+        '        LOGI("thread %X exits with %08X", t->id, code);\n        MarkExited(*t, code);\n        Unregister(t);\n    }\n',
+        '        LOGI("thread %X exits with %08X", t->id, code);\n        MarkExited(*t, code);\n        Unregister(t);\n'
+        f'        {ga}Exit(t->id);  // passes the token on and returns at once\n'
+        '    }\n')
+    text = replace_once(text,
+        'void Resume(Thread& t) {\n    std::lock_guard<std::mutex> lock(t.apc_lock);\n    if (t.suspend > 0) t.suspend--;\n    t.resume_cv.notify_all();\n}\n',
+        'void Resume(Thread& t) {\n'
+        '    std::lock_guard<std::mutex> lock(t.apc_lock);\n'
+        '    const bool was_suspended = t.suspend > 0;\n'
+        '    if (was_suspended) t.suspend--;\n'
+        '    t.resume_cv.notify_all();\n'
+        f'    if (was_suspended) {ga}OnResume(t.id);  // the scheduler counts only what t.suspend counted\n'
+        '}\n')
+    text = replace_once(text, 'uint32_t Suspend(Thread& t) {\n    uint32_t prev = uint32_t(t.suspend++);\n',
+        'uint32_t Suspend(Thread& t) {\n    uint32_t prev = uint32_t(t.suspend++);\n'
+        f'    {ga}OnSuspend(t.id);\n')
+    text = replace_once(text, 'void SuspendPoint() {\n    Thread* t = Current();\n    if (!t || t->suspend.load() <= 0) return;\n',
+        'void SuspendPoint() {\n    Thread* t = Current();\n    if (!t || t->suspend.load() <= 0) return;\n'
+        f'    if (const uint32_t sid = {ga}ScheduledId()) {{\n'
+        f'        while (t->suspend.load() > 0 && {ga}Active()) {ga}Yield(sid);\n'
+        '        return;\n'
+        '    }\n')
+    text = replace_once(text, '    std::lock_guard<std::mutex> lock(DispatchLock());\n    SignalChanged();\n}\n',
+        '    std::lock_guard<std::mutex> lock(DispatchLock());\n    SignalChanged();\n'
+        f'    {ga}WakeWaiter(t.id);  // an alertable sleeper or waiter of that thread; a non-alertable one blocks again\n'
+        '}\n')
+    return text
+
+
+def adapt_scheduler_objects(text, replace_once):
+    """Kernel waits are switch points of the netplay guest scheduler during a session (src/netplay/guest_run.h).
+
+    Apply this after adapt_session_wait_objects: every anchor below is SDK text that edit leaves alone. A scheduled
+    waiter computes its deadline on V before it takes the dispatcher lock, queues itself on its objects as the SDK does,
+    drops the lock and Blocks. A signal (Wake, SignalChanged) wakes a scheduled waiter through the scheduler and any
+    other waiter through its condition variable, so host-thread signals (TimerLoop) use the remembered wake. The
+    waiter stays on its objects' lists while it is blocked and the Queued destructor removes it. The 50 ms host poll for
+    APCs is gone for it: QueueApc wakes the target. After Stop() the branch is skipped and the SDK's host-clock path
+    takes over with the host deadline computed on entry. RtlEnterCriticalSection waits on its section's event, so it is
+    covered.
+
+    Wake and recheck: a signal makes every scheduled waiter on the object runnable, and they consume in round-robin
+    order as their turns come. That is deterministic. ASSUMPTION, unchanged in this stage: NT's FIFO satisfy-at-signal,
+    and PulseEvent's reset (the SDK's PulseEvent still acts as SetEvent).
+
+    One one-time log line reports a DPC that still ran on the host "dpc" thread in a session. adapt_scheduler_timers
+    queues every session DPC and timer on V, so the line should never appear; it changes no behaviour.
+    """
+    ga = 'openshao::netplay::guest_run::'
+    text = '#include "core/log.h"\n#include "netplay/guest_run.h"\n#include <atomic>\n' + text
+    text = replace_once(text, 'struct Waiter {\n    std::condition_variable cv;\n};\n',
+        'struct Waiter {\n'
+        '    std::condition_variable cv;\n'
+        '    uint32_t sched_id = 0;  // a scheduled waiter: woken through the scheduler, not cv\n'
+        '};\n')
+    text = replace_once(text, 'static void Wake(Object& o) {\n    for (Waiter* w : o.waiters) w->cv.notify_one();\n}\n',
+        'static void Wake(Object& o) {\n'
+        '    for (Waiter* w : o.waiters) {\n'
+        f'        if (w->sched_id) {ga}WakeWaiter(w->sched_id);\n'
+        '        else w->cv.notify_one();\n'
+        '    }\n'
+        '}\n')
+    text = replace_once(text, 'void SignalChanged() {\n    for (Waiter* w : g_waiters) w->cv.notify_one();\n}\n',
+        'void SignalChanged() {\n'
+        '    for (Waiter* w : g_waiters) {\n'
+        f'        if (w->sched_id) {ga}WakeWaiter(w->sched_id);\n'
+        '        else w->cv.notify_one();\n'
+        '    }\n'
+        '}\n')
+    text = replace_once(text,
+        '    int64_t deadline = infinite ? 0 : ToDeadline(timeout);\n'
+        '    std::unique_lock<std::mutex> lock(g_dispatch);\n'
+        '    Queued queued{objs};\n',
+        '    int64_t deadline = infinite ? 0 : ToDeadline(timeout);\n'
+        f'    const uint32_t sched_id = {ga}ScheduledId();\n'
+        f'    const uint64_t sched_deadline = sched_id ? {ga}DeadlineV(timeout) : 0;  // V is read before g_dispatch is taken\n'
+        '    std::unique_lock<std::mutex> lock(g_dispatch);\n'
+        '    Queued queued{objs};\n'
+        '    queued.w.sched_id = sched_id;\n')
+    text = replace_once(text,
+        '        if (!infinite) {\n'
+        '            int64_t now = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();\n'
+        '            if (now >= deadline) return kTimeout;\n',
+        f'        if (sched_id && {ga}Active()) {{\n'
+        f'            if ({ga}Now() >= sched_deadline) return kTimeout;  // also a zero timeout: one check, no switch\n'
+        '            if (!queued.on) queued.Add();\n'
+        '            lock.unlock();\n'
+        f'            {ga}Block(sched_id, sched_deadline);\n'
+        '            lock.lock();\n'
+        '            continue;  // satisfied, an APC, a timeout, or a spurious wake: check again\n'
+        '        }\n'
+        '        if (!infinite) {\n'
+        '            int64_t now = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();\n'
+        '            if (now >= deadline) return kTimeout;\n')
+    text = replace_once(text,
+        '        if (routine) CallGuest(ctx, routine, {dpc, context, d[1], d[2]});\n',
+        f'        if (routine && {ga}Active()) {{\n'
+        '            static std::atomic<bool> logged{false};\n'
+        '            if (!logged.exchange(true)) LOGR("netplay: a DPC (routine %08X) ran outside the scheduler", routine);\n'
+        '        }\n'
+        '        if (routine) CallGuest(ctx, routine, {dpc, context, d[1], d[2]});\n')
+    return text
+
+
+def adapt_scheduler_delay(text, replace_once):
+    """Sleeps and yields are switch points of the netplay guest scheduler during a session (src/netplay/guest_run.h).
+
+    Apply this after adapt_session_wait_delay. A scheduled thread's KeDelayExecutionThread blocks until V reaches the
+    interval's deadline, so no host time passes; an interval of 0 and NtYieldExecution yield the token. An alertable
+    sleep ends with the APC that QueueApc wakes it for. The branch comes before the turnstile branch, which stays for
+    the opt-out path. KeStallExecutionProcessor stays a host spin that keeps the token: guest time does not see it.
+    """
+    text = '#include "netplay/guest_run.h"\n' + text
+    ga = 'openshao::netplay::guest_run::'
+    text = replace_once(text,
+        '    SuspendPoint();\n    if (interval == 0) {\n        std::this_thread::yield();\n        return kSuccess;\n    }\n',
+        f'    if (const uint32_t sid = {ga}ScheduledId()) {{\n'
+        '        SuspendPoint();\n'
+        f'        if (interval == 0) {{ {ga}Yield(sid); return kSuccess; }}\n'
+        f'        const uint64_t until = {ga}DeadlineV(interval);\n'
+        f'        while ({ga}Active() && {ga}Now() < until) {{\n'
+        f'            {ga}Block(sid, until);\n'
+        '            if (alertable && t && RunApcs(*t)) return kUserApc;\n'
+        '        }\n'
+        '        return kSuccess;\n'
+        '    }\n'
+        '    SuspendPoint();\n    if (interval == 0) {\n        std::this_thread::yield();\n        return kSuccess;\n    }\n')
+    text = replace_once(text,
+        'KERNEL_EXPORT(238, NtYieldExecution, 0) {\n    SuspendPoint();\n    std::this_thread::yield();\n',
+        'KERNEL_EXPORT(238, NtYieldExecution, 0) {\n    SuspendPoint();\n'
+        f'    if (const uint32_t sid = {ga}ScheduledId()) {{ {ga}Yield(sid); return kSuccess; }}\n'
+        '    std::this_thread::yield();\n')
+    return text
+
+
+def adapt_scheduler_vblank(text, replace_once):
+    """The vertical blanks run on V under the netplay guest scheduler during a session (src/netplay/guest_run.h).
+
+    Apply this to d3d8.cpp last, after the edit that adds g_openshao_vblank. CreateDevice allocates the blank's argument
+    block (count, swaps shown, shown flag) on the guest thread that creates the device, not the host blank thread at a
+    host-timed moment, and registers OpenshaoVirtualBlank with VBlankRunHook. The token holder calls that at the switch
+    point that crosses a blank on V: the blank's count, event and title callback (end = false), and the event's reset 1 ms
+    of V later (end = true). The SDK's blank thread keeps the stage-1 session branch: a host-only tick that touches no
+    guest memory and runs no guest code, which is "does nothing" for the guest. Outside a session, and on the opt-out
+    path, nothing changes.
+    """
+    text = replace_once(text, 'static openshao::VBlankClock g_openshao_vblank;\n',
+        'static openshao::VBlankClock g_openshao_vblank;\n'
+        '// A netplay session\'s blank argument block (count, swaps shown, shown flag): CreateDevice allocates it on the guest thread\n'
+        '// that creates the device, not the host blank thread at a host-timed moment. And the swap count at the last blank on V.\n'
+        'static uint32_t g_openshao_blank_info = 0;\n'
+        'static uint32_t g_openshao_blank_shown = 0;\n')
+    text = replace_once(text, '    uint32_t info = mem::AllocSystem(12), shown = 0;\n',
+        '    uint32_t info = g_openshao_blank_info ? g_openshao_blank_info : mem::AllocSystem(12), shown = 0;\n')
+    text = replace_once(text,
+        '        std::this_thread::sleep_for(std::chrono::milliseconds(1));\n        ResetEvent(*event);\n    }\n}\n',
+        '        std::this_thread::sleep_for(std::chrono::milliseconds(1));\n        ResetEvent(*event);\n    }\n}\n'
+        '\n'
+        '// One vertical blank on V in a netplay session under the guest scheduler (src/netplay/guest_run.h): what one pass of\n'
+        '// VerticalBlank does, run by the guest thread that holds the run token at a switch point. end = false: count, event and\n'
+        '// callback; end = true: the event\'s reset, 1 ms of V later (VerticalBlank\'s sleep). The host thread above then only ticks.\n'
+        'void OpenshaoVirtualBlank(bool end) {\n'
+        '    if (!kVBlank) return;\n'
+        '    ObjectRef event = FromPointer(kDevice + XDK_CDevice_VBlankEvent);\n'
+        '    if (end) {\n'
+        '        if (event) ResetEvent(*event);\n'
+        '        return;\n'
+        '    }\n'
+        '    const uint32_t count = Dev(XDK_CDevice_VBlankCount) + 1, swaps = Dev(kDevSwapCount);\n'
+        '    SetDev(XDK_CDevice_VBlankCount, count);\n'
+        '    if (event) SetEvent(*event);\n'
+        '    if (uint32_t callback = Dev(XDK_CDevice_VBlankCallback); callback && g_openshao_blank_info) {\n'
+        '        W32(g_openshao_blank_info, count);\n'
+        '        W32(g_openshao_blank_info + 4, swaps);\n'
+        '        W32(g_openshao_blank_info + 8, swaps != g_openshao_blank_shown);\n'
+        '        X86Context& ctx = kernel::CurrentContext();\n'
+        '        const X86Context saved = ctx;  // the holder is inside its own guest code\n'
+        '        CallGuest(ctx, callback, {g_openshao_blank_info});\n'
+        '        ctx = saved;\n'
+        '    }\n'
+        '    g_openshao_blank_shown = swaps;\n'
+        '}\n')
+    text = replace_once(text, '        if (!started) StartHostThread("vertical blank", VerticalBlank);\n',
+        '        if (!started) {\n'
+        '            // In a netplay session the blank\'s argument block comes from this guest thread, and the guest scheduler runs\n'
+        '            // the blanks on V through the hook (src/netplay/guest_run.h). Outside a session nothing changes.\n'
+        '            if (openshao::VBlankSessionDriven().load()) g_openshao_blank_info = mem::AllocSystem(12);\n'
+        '            openshao::VBlankRunHook().store(&OpenshaoVirtualBlank, std::memory_order_release);\n'
+        '            StartHostThread("vertical blank", VerticalBlank);\n'
+        '        }\n')
+    return text
+
+
+def adapt_scheduler_timers(text, replace_once):
+    """Kernel timers fire on V and DPCs run under the run token during a netplay session (src/netplay/guest_run.h).
+
+    Apply this to objects.cpp after adapt_scheduler_objects; every anchor is SDK text that no earlier edit touches. In a
+    session SetTimer keeps the timer in a queue ordered by its V deadline and tells the scheduler when the earliest falls
+    due; KeInsertQueueDpc queues the DPC and posts work. The token holder fires the due timers (the timer object, then its
+    DPC and APC with V as the system time) and runs the queued DPCs as it returns from a switch point, through the kernel
+    work hook. The host timer thread and the "dpc" host thread are never started in a session, so no host thread runs
+    guest code or allocates guest memory there. CancelTimer is shared: it drops the latest arm and the stale entry in the
+    V queue is skipped. A DPC runs a snapshot of the queue, so a DPC that queues itself cannot hold one pass forever.
+    Outside a session, and on the opt-out path, nothing changes.
+    """
+    ga = 'openshao::netplay::guest_run::'
+    text = replace_once(text,
+        'std::mutex g_dpc_lock;\nstd::condition_variable g_dpc_cv;\nstd::deque<std::array<uint32_t, 3>> g_dpcs;\nbool g_dpc_thread = false;\n',
+        'std::mutex g_dpc_lock;\nstd::condition_variable g_dpc_cv;\nstd::deque<std::array<uint32_t, 3>> g_dpcs;\nbool g_dpc_thread = false;\n'
+        '\n'
+        '// A netplay session under the guest scheduler (src/netplay/guest_run.h): timers on V and DPCs under the run token, armed,\n'
+        '// fired and run only by the token holder. The host timer thread and the "dpc" host thread are never used then.\n'
+        'struct VTimer {\n'
+        '    ObjectRef timer;\n'
+        '    int32_t period_ms = 0;\n'
+        '    uint32_t dpc = 0;\n'
+        '    std::weak_ptr<Thread> apc_thread;\n'
+        '    uint32_t apc_routine = 0, apc_context = 0;\n'
+        '};\n'
+        'std::map<std::pair<uint64_t, uint64_t>, VTimer> g_v_timers;  // (V due, arm seq), under g_timer_lock\n'
+        'std::deque<std::array<uint32_t, 3>> g_v_dpcs;                // under g_dpc_lock: dpc, SystemArgument1, SystemArgument2\n'
+        'std::deque<std::array<uint32_t, 3>> g_v_dpc_batch;           // under g_dpc_lock: the DPCs a drain took for its pass\n')
+    text = replace_once(text, '    W32(dpc + 0x18, arg2);\n    g_dpcs.push_back({dpc, arg1, arg2});\n',
+        '    W32(dpc + 0x18, arg2);\n'
+        f'    if ({ga}Active()) {{  // run by the token holder at a switch point; no host thread is made\n'
+        f'        if (!{ga}ScheduledId()) {{\n'
+        '            static std::atomic<bool> logged{false};\n'
+        '            if (!logged.exchange(true)) LOGR("netplay: %s from a thread off the run token", "QueueDpc");\n'
+        '        }\n'
+        '        g_v_dpcs.push_back({dpc, arg1, arg2});\n'
+        f'        {ga}PostWork();\n'
+        '        return;\n'
+        '    }\n'
+        '    g_dpcs.push_back({dpc, arg1, arg2});\n')
+    text = replace_once(text, 'static void TimerLoop() {\n',
+        'static uint64_t NextSessionTimer() {\n'
+        '    std::lock_guard<std::mutex> lock(g_timer_lock);\n'
+        '    return g_v_timers.empty() ? UINT64_MAX : g_v_timers.begin()->first.first;\n'
+        '}\n'
+        '\n'
+        '// The holder: fire the session timers due at `now` (V). Returns whether any fired.\n'
+        'static bool FireSessionTimers(uint64_t now) {\n'
+        '    bool fired = false;\n'
+        '    for (;;) {\n'
+        '        VTimer e;\n'
+        '        uint64_t due = 0, seq = 0;\n'
+        '        {\n'
+        '            std::lock_guard<std::mutex> lock(g_timer_lock);\n'
+        '            if (g_v_timers.empty() || g_v_timers.begin()->first.first > now) break;\n'
+        '            const auto it = g_v_timers.begin();\n'
+        '            due = it->first.first;\n'
+        '            seq = it->first.second;\n'
+        '            e = it->second;\n'
+        '            g_v_timers.erase(it);\n'
+        '            const auto armed = g_timer_seq.find(e.timer.get());\n'
+        '            if (armed == g_timer_seq.end() || armed->second != seq) continue;  // cancelled or armed again since\n'
+        '            if (e.period_ms > 0)\n'
+        '                g_v_timers.emplace(std::make_pair(due + uint64_t(e.period_ms) * 10000, seq), e);\n'
+        '            else\n'
+        '                g_timer_seq.erase(e.timer.get());\n'
+        '        }\n'
+        '        fired = true;\n'
+        '        {\n'
+        '            std::lock_guard<std::mutex> dl(g_dispatch);\n'
+        '            SetSignal(*e.timer, 1);\n'
+        '            Wake(*e.timer);\n'
+        '        }\n'
+        f'        const uint64_t at = {ga}Now();  // the DPC/APC system time argument, on V\n'
+        '        if (e.dpc) QueueDpc(e.dpc, uint32_t(at), uint32_t(at >> 32));\n'
+        '        if (auto t = e.apc_thread.lock(); t && e.apc_routine)\n'
+        '            QueueApc(*t, e.apc_routine, e.apc_context, uint32_t(at), uint32_t(at >> 32));\n'
+        '    }\n'
+        f'    {ga}SetWorkDeadline(NextSessionTimer());\n'
+        '    return fired;\n'
+        '}\n'
+        '\n'
+        '// The holder: run the DPCs queued when this pass started. A DPC that queues one waits for the next pass.\n'
+        'static bool RunSessionDpcs() {\n'
+        '    {\n'
+        '        std::lock_guard<std::mutex> lock(g_dpc_lock);\n'
+        '        if (g_v_dpc_batch.empty()) g_v_dpc_batch.swap(g_v_dpcs);  // else a drain paused in guest code left it\n'
+        '    }\n'
+        '    bool ran = false;\n'
+        '    for (;;) {\n'
+        '        std::array<uint32_t, 3> d;\n'
+        '        {\n'
+        '            std::lock_guard<std::mutex> lock(g_dpc_lock);\n'
+        '            if (g_v_dpc_batch.empty()) return ran;\n'
+        '            d = g_v_dpc_batch.front();\n'
+        '            g_v_dpc_batch.pop_front();\n'
+        '        }\n'
+        '        ran = true;\n'
+        '        const uint32_t dpc = d[0];\n'
+        '        G<uint8_t>(dpc + 2) = 0;  // Inserted\n'
+        '        const uint32_t routine = R32(dpc + 0x0C), context = R32(dpc + 0x10);  // KDPC.DeferredRoutine and DeferredContext\n'
+        '        if (routine) {\n'
+        '            X86Context& ctx = CurrentContext();\n'
+        '            const X86Context saved = ctx;  // the holder is inside its own guest code\n'
+        '            CallGuest(ctx, routine, {dpc, context, d[1], d[2]});\n'
+        '            ctx = saved;\n'
+        '        }\n'
+        '    }\n'
+        '}\n'
+        '\n'
+        'static bool SessionWork(uint64_t now) {\n'
+        '    const bool fired = FireSessionTimers(now);  // first, so the DPCs of the timers run in the same pass\n'
+        '    const bool ran = RunSessionDpcs();\n'
+        '    return fired || ran;\n'
+        '}\n'
+        '\n'
+        '// KeRemoveQueueDpc in a session: drops the entries still queued for `dpc`, including one a drain took but has not run.\n'
+        'bool RemoveSessionDpc(uint32_t dpc) {\n'
+        '    std::lock_guard<std::mutex> lock(g_dpc_lock);\n'
+        '    const size_t before = g_v_dpcs.size() + g_v_dpc_batch.size();\n'
+        '    const auto same = [dpc](const std::array<uint32_t, 3>& d) { return d[0] == dpc; };\n'
+        '    std::erase_if(g_v_dpcs, same);\n'
+        '    std::erase_if(g_v_dpc_batch, same);\n'
+        '    return g_v_dpcs.size() + g_v_dpc_batch.size() != before;\n'
+        '}\n'
+        '\n'
+        'namespace {\n'
+        f'[[maybe_unused]] const bool g_session_work_set = ({ga}SetKernelWork(&SessionWork), true);\n'
+        '}  // namespace\n'
+        '\n'
+        'static void TimerLoop() {\n')
+    text = replace_once(text,
+        '              uint32_t apc_routine, uint32_t apc_context) {\n    std::lock_guard<std::mutex> lock(g_timer_lock);\n    if (!g_timer_thread) {\n',
+        '              uint32_t apc_routine, uint32_t apc_context) {\n'
+        f'    if ({ga}Active()) {{  // on V: the host timer thread is never started in a session\n'
+        f'        if (!{ga}ScheduledId()) {{\n'
+        '            static std::atomic<bool> logged{false};\n'
+        '            if (!logged.exchange(true)) LOGR("netplay: %s from a thread off the run token", "SetTimer");\n'
+        '        }\n'
+        f'        const uint64_t at = {ga}DeadlineV(due);  // V is read before any kernel lock\n'
+        '        {\n'
+        '            std::lock_guard<std::mutex> lock(g_timer_lock);\n'
+        '            {\n'
+        '                std::lock_guard<std::mutex> dl(g_dispatch);\n'
+        '                SetSignal(*timer, 0);\n'
+        '            }\n'
+        '            const uint64_t seq = g_seq++;\n'
+        '            g_timer_seq[timer.get()] = seq;\n'
+        '            g_v_timers.emplace(std::make_pair(at, seq), VTimer{timer, period_ms, dpc, apc_thread, apc_routine, apc_context});\n'
+        '        }\n'
+        f'        {ga}SetWorkDeadline(NextSessionTimer());\n'
+        '        return;\n'
+        '    }\n'
+        '    std::lock_guard<std::mutex> lock(g_timer_lock);\n    if (!g_timer_thread) {\n')
+    return text
+
+
+def adapt_scheduler_remove_dpc(text, replace_once):
+    """KeRemoveQueueDpc drops a queued DPC during a netplay session (src/netplay/guest_run.h).
+
+    Apply this to xboxkrnl.cpp after adapt_scheduler_delay. The SDK clears only the Inserted byte and leaves the entry
+    queued, so the routine still ran. In a session the entry is dropped (the adapted objects.cpp). The SDK's host queue
+    on the opt-out path is left as it was.
+    """
+    ga = 'openshao::netplay::guest_run::'
+    return replace_once(text,
+        'KERNEL_EXPORT(137, KeRemoveQueueDpc, 1) {\n    uint8_t was = G<uint8_t>(a[0] + 2);\n    G<uint8_t>(a[0] + 2) = 0;\n    return was;\n}\n',
+        'bool RemoveSessionDpc(uint32_t dpc);  // the adapted objects.cpp\n'
+        '\n'
+        'KERNEL_EXPORT(137, KeRemoveQueueDpc, 1) {\n    uint8_t was = G<uint8_t>(a[0] + 2);\n    G<uint8_t>(a[0] + 2) = 0;\n'
+        f'    if ({ga}Active()) RemoveSessionDpc(a[0]);\n'
+        '    return was;\n}\n')
+
+
+def adapt_scheduler_ports(text, replace_once):
+    """The XPP port records are updated on V under the netplay guest scheduler during a session (src/netplay/guest_run.h).
+
+    Apply this to xapi.cpp last. XInitDevices hands UpdatePorts to the scheduler, whose token holder runs it once per
+    vertical blank on V; the 250 ms host poller then skips its update while the scheduler is active, so no host thread
+    writes guest memory in a session. On the opt-out path and outside a session the poller keeps its host clock.
+    """
+    text = '#include "netplay/guest_run.h"\n' + text
+    text = replace_once(text,
+        '                std::this_thread::sleep_for(std::chrono::milliseconds(250));\n                UpdatePorts();\n',
+        '                std::this_thread::sleep_for(std::chrono::milliseconds(250));\n'
+        '                if (openshao::netplay::guest_run::Active()) continue;  // the vertical blanks on V update the ports in a session\n'
+        '                UpdatePorts();\n')
+    text = replace_once(text, '    if (!g_poller) {\n        g_poller = true;\n',
+        '    openshao::netplay::guest_run::SetPortsHook([] { UpdatePorts(); });\n'
+        '    if (!g_poller) {\n        g_poller = true;\n')
+    return text
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", required=True, type=Path)
@@ -187,12 +622,27 @@ def main():
         'uint64_t x86_rdtsc() {\n'
         '    if (openshao::netplay::session_clock::ClockActive()) return openshao::netplay::session_clock::Tsc();\n'
         '    using namespace std::chrono;\n')
+    # Guest scheduler (src/netplay/guest_run.h): guest code called from host code is nested one level deeper, so no
+    # quantum switch happens inside it (host locks may be held).
+    dispatch = '#include "netplay/guest_run_hook.h"\n' + dispatch
+    dispatch = replace_once(dispatch, '    x86_icall(ctx, g_base, fn);\n    uint32_t result = ctx.eax;\n',
+        '    {\n'
+        '        openshao::netplay::guest_run::DepthScope depth;\n'
+        '        x86_icall(ctx, g_base, fn);\n'
+        '    }\n'
+        '    uint32_t result = ctx.eax;\n')
     (args.out / "dispatch.cpp").write_text(dispatch, encoding="utf-8")
     krnl = (args.sdk / "runtime/kernel/xboxkrnl.cpp").read_text(encoding="utf-8")
     krnl = adapt_session_wait_delay(adapt_session_clock(krnl, replace_once), replace_once)
+    krnl = adapt_scheduler_delay(krnl, replace_once)
+    krnl = adapt_scheduler_remove_dpc(krnl, replace_once)
     (args.out / "xboxkrnl.cpp").write_text(krnl, encoding="utf-8")
     objects = (args.sdk / "runtime/kernel/objects.cpp").read_text(encoding="utf-8")
-    (args.out / "objects.cpp").write_text(adapt_session_wait_objects(objects, replace_once), encoding="utf-8")
+    objects = adapt_scheduler_objects(adapt_session_wait_objects(objects, replace_once), replace_once)
+    objects = adapt_scheduler_timers(objects, replace_once)
+    (args.out / "objects.cpp").write_text(objects, encoding="utf-8")
+    threads = (args.sdk / "runtime/kernel/threads.cpp").read_text(encoding="utf-8")
+    (args.out / "threads.cpp").write_text(adapt_scheduler_threads(threads, replace_once), encoding="utf-8")
     log = (args.sdk / "runtime/core/log.cpp").read_text(encoding="utf-8")
     log = '#include "diagnostic_privacy.h"\n' + log
     log = replace_once(log, '    va_end(ap);', '    va_end(ap);\n    const auto safe = openshao::privacy::Redact(msg);')
@@ -624,6 +1074,7 @@ uint32_t OpenOnDisc(''')
         'uint32_t ReadInputState(X86Context& ctx, const uint32_t* a)', 1)
     (args.out / "input_state_test.inl").write_text(state_body + '\n', encoding="utf-8")
     xapi += '\n#include "controller_mode.inl"\n'
+    xapi = adapt_scheduler_ports(xapi, replace_once)
     (args.out / "xapi.cpp").write_text(xapi, encoding="utf-8")
     audio = (Path(__file__).resolve().parents[1] / "src/audio_xaudio2.cpp").read_text(encoding="utf-8")
     (args.out / "xaudio2.cpp").write_text(audio, encoding="utf-8")
@@ -728,14 +1179,19 @@ uint32_t OpenOnDisc(''')
             '}\n')
     # Netplay frame boundary: the next frame's input sample and scheduled state hashes.
     d3d = '#include "netplay/session.h"\n' + d3d
+    # The boundary runs guest code that can switch threads (audio callbacks, SwapBlank), so it leaves the D3D lock
+    # first: a Block with the lock held would stop every thread that then draws. Outside a session it returns at once.
+    d3d = replace_once(d3d, '    std::lock_guard<std::recursive_mutex> lock(g_lock);\n    g_presents++;',
+        '    std::unique_lock<std::recursive_mutex> lock(g_lock);\n    g_presents++;')
     d3d = replace_once(d3d, '    SetDev(kDevSwapCount, n);\n    return n;',
-        '    SetDev(kDevSwapCount, n);\n    openshao::netplay::session::FrameBoundary();\n    return n;')
+        '    SetDev(kDevSwapCount, n);\n    lock.unlock();\n    openshao::netplay::session::FrameBoundary();\n    return n;')
     # Netplay session clock: the scanline follows the thread's step through the frame, not the host clock.
     d3d = '#include "netplay/session_clock.h"\n' + d3d
     d3d = replace_once(d3d, '    uint32_t line = uint32_t(into_frame * lines / kFrameMicroseconds);\n',
         '    if (openshao::netplay::session_clock::ClockActive())\n'
         '        into_frame = int64_t(openshao::netplay::session_clock::FrameStep100ns() / 10);  // 0 to 16666 us\n'
         '    uint32_t line = uint32_t(into_frame * lines / kFrameMicroseconds);\n')
+    d3d = adapt_scheduler_vblank(d3d, replace_once)
     (args.out / "d3d8.cpp").write_text(d3d, encoding="utf-8")
     backend = (args.sdk / "runtime/gpu/d3d12.cpp").read_text(encoding="utf-8")
     from prepare_depth_compat import adapt_backend as adapt_depth

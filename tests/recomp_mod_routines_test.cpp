@@ -7,6 +7,14 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+
+// The guest scheduler's quantum hook (src/netplay/guest_run_hook.h, reached through routine_bridge.h): this test runs
+// no session, so the budget stays 0 and QuantumDue is never called.
+namespace openshao::netplay::guest_run {
+constinit thread_local int32_t t_budget = 0;
+constinit thread_local int32_t t_depth = 0;
+void QuantumDue() {}
+}
 namespace fs=std::filesystem;
 using namespace openshao::mods;
 void Check(bool good,const char* message){if(!good)throw std::runtime_error(message);}
