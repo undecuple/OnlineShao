@@ -21,6 +21,7 @@
 #include "netplay/frame_input.h"
 #include "netplay/recording.h"
 #include "netplay/state_hash.h"
+#include "netplay/title_hooks.h"
 #include "runtime_paths.h"
 
 namespace openshao::netplay::session {
@@ -238,10 +239,11 @@ input::Pad Poll(int port) {
 void FrameBoundary() {
     auto& s = S();
     bool exit = false;
+    uint32_t frame = 0;
     {
         std::lock_guard guard(s.lock);
         if (!s.started || s.finished) return;
-        ++s.frame;
+        frame = ++s.frame;
         if (s.report && s.hash_every && s.frame % s.hash_every == 0) WriteSnapshot(s);
         FrameSample next{};
         if (s.mode == Mode::Record) {
@@ -258,7 +260,12 @@ void FrameBoundary() {
             FinishLocked(s);
         }
     }
-    if (exit && !RequestExit()) std::exit(0);
+    if (exit) {
+        if (!RequestExit()) std::exit(0);
+        return;
+    }
+    // Outside the lock: the callback is guest code and may poll input.
+    title::SwapBlank(frame);
 }
 
 void Finish() {
