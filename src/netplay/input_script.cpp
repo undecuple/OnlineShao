@@ -12,7 +12,7 @@ bool Number(std::string_view text, long long low, long long high, long long& val
     const auto result = std::from_chars(text.data(), end, value);
     return result.ec == std::errc{} && result.ptr == end && value >= low && value <= high;
 }
-bool Control(std::string_view name, PadSample& pad) {
+bool Control(std::string_view name, PadSample& pad, uint8_t& axes) {
     constexpr std::array<std::string_view, 8> digital{"up", "down", "left", "right", "start", "back", "lthumb", "rthumb"};
     constexpr std::array<std::string_view, 8> analog{"a", "b", "x", "y", "black", "white", "lt", "rt"};
     for (unsigned i = 0; i < 8; ++i)
@@ -22,9 +22,11 @@ bool Control(std::string_view name, PadSample& pad) {
     long long value = 0;
     if (name.size() < 4 || name[2] != '=' || !Number(name.substr(3), -32768, 32767, value)) return false;
     const auto axis = name.substr(0, 2);
-    int16_t* target = axis == "lx" ? &pad.lx : axis == "ly" ? &pad.ly : axis == "rx" ? &pad.rx : axis == "ry" ? &pad.ry : nullptr;
-    if (!target) return false;
-    *target = int16_t(value);
+    const unsigned index = axis == "lx" ? 0 : axis == "ly" ? 1 : axis == "rx" ? 2 : axis == "ry" ? 3 : 4;
+    if (index == 4) return false;
+    int16_t* const targets[4]{&pad.lx, &pad.ly, &pad.rx, &pad.ry};
+    *targets[index] = int16_t(value);
+    axes |= uint8_t(1u << index);
     return true;
 }
 }  // namespace
@@ -37,10 +39,10 @@ FrameSample InputScript::At(uint32_t frame) const {
         auto& pad = sample[range.port];
         pad.buttons |= range.pad.buttons;
         for (unsigned i = 0; i < 8; ++i) pad.analog[i] = std::max(pad.analog[i], range.pad.analog[i]);
-        if (range.pad.lx) pad.lx = range.pad.lx;
-        if (range.pad.ly) pad.ly = range.pad.ly;
-        if (range.pad.rx) pad.rx = range.pad.rx;
-        if (range.pad.ry) pad.ry = range.pad.ry;
+        if (range.axes & 1) pad.lx = range.pad.lx;
+        if (range.axes & 2) pad.ly = range.pad.ly;
+        if (range.axes & 4) pad.rx = range.pad.rx;
+        if (range.axes & 8) pad.ry = range.pad.ry;
     }
     return sample;
 }
@@ -74,7 +76,7 @@ bool ParseInputScript(std::istream& in, InputScript& script, std::string& error)
         std::string_view rest = controls;
         while (!rest.empty()) {
             const auto plus = rest.find('+');
-            if (!Control(rest.substr(0, plus), range.pad)) return fail();
+            if (!Control(rest.substr(0, plus), range.pad, range.axes)) return fail();
             rest = plus == std::string_view::npos ? std::string_view{} : rest.substr(plus + 1);
         }
         script.ranges.push_back(range);
