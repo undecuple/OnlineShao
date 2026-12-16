@@ -38,7 +38,8 @@ void SwapBlank(uint32_t frame) {
 X86_EXTERN_FUNC(__imp__sub_00119030);
 X86_FUNC(sub_00119030) {
     using namespace openshao::netplay;
-    if (!session::Requested() || title::swap_blank) { __imp__sub_00119030(ctx, base); return; }
+    // Active, not Requested: before Start and after Finish the host thread's blank counts again.
+    if (!session::Active() || title::swap_blank) { __imp__sub_00119030(ctx, base); return; }
     ctx.esp += 4;  // stdcall, one argument: the host thread's blank is ignored in a session
 }
 
