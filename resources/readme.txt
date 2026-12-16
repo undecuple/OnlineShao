@@ -36,7 +36,7 @@ To turn off the check, open Files and clear Updates.
 To update manually, download the package for your system and extract it to a new folder:
 Windows: OpenShao-<version>-Windows-x64.zip
 Linux:   OpenShao-<version>-Linux-x64.tar.gz
-https://github.com/OAleex/OpenShao/releases/latest
+https://github.com/undecuple/OnlineShao/releases/latest
 
 
 SETTINGS AND CONTROLS
@@ -131,7 +131,7 @@ If something goes wrong, set the frame rate to 60 FPS and report it.
 
 HELP
 
-Project page: https://github.com/OAleex/OpenShao
+Project page: https://github.com/undecuple/OnlineShao
 Open Support in the launcher and select Generate report.
 Select Report a bug to open GitHub.
 Review the diagnostic ZIP before attaching it. Describe how to reproduce the problem.

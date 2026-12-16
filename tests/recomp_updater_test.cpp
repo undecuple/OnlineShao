@@ -7,6 +7,8 @@
 #include <thread>
 #include "file_ops.h"
 #include "mods/sha256.h"
+#include "mods/catalog.h"
+#include "mods/version.h"
 namespace fs = std::filesystem;
 using namespace openshao;
 void Require(bool ok, const std::string& message) { if (!ok) throw std::runtime_error(message); }
@@ -14,17 +16,17 @@ std::string Get(const fs::path& p) { std::ifstream f(p, std::ios::binary); retur
 void Put(const fs::path& p, const std::string& text) { fs::create_directories(p.parent_path()); std::ofstream(p, std::ios::binary) << text; }
 std::string Release(const std::string& tag, const std::string& digest, bool checksums, uint64_t size = 4) {
     const auto name = update::PackageName(tag.starts_with('v') ? tag.substr(1) : tag);
-    std::string assets = "{\"name\":\"" + name + "\",\"size\":" + std::to_string(size) + ",\"browser_download_url\":\"https://github.com/OAleex/OpenShao/releases/download/" + tag + "/" + name + "\"" +
+    std::string assets = "{\"name\":\"" + name + "\",\"size\":" + std::to_string(size) + ",\"browser_download_url\":\"https://github.com/undecuple/OnlineShao/releases/download/" + tag + "/" + name + "\"" +
                          (digest.empty() ? "" : ",\"digest\":\"" + digest + "\"") + "}";
-    assets += ",{\"name\":\"OpenShao-9.9.9-Other-arm64.zip\",\"size\":1,\"browser_download_url\":\"https://github.com/OAleex/OpenShao/releases/download/x/other\"}";
-    if (checksums) assets += ",{\"name\":\"checksums.txt\",\"size\":10,\"browser_download_url\":\"https://github.com/OAleex/OpenShao/releases/download/" + tag + "/checksums.txt\"}";
-    return "{\"tag_name\":\"" + tag + "\",\"html_url\":\"https://github.com/OAleex/OpenShao/releases/tag/" + tag +
+    assets += ",{\"name\":\"OpenShao-9.9.9-Other-arm64.zip\",\"size\":1,\"browser_download_url\":\"https://github.com/undecuple/OnlineShao/releases/download/x/other\"}";
+    if (checksums) assets += ",{\"name\":\"checksums.txt\",\"size\":10,\"browser_download_url\":\"https://github.com/undecuple/OnlineShao/releases/download/" + tag + "/checksums.txt\"}";
+    return "{\"tag_name\":\"" + tag + "\",\"html_url\":\"https://github.com/undecuple/OnlineShao/releases/tag/" + tag +
            "\",\"draft\":false,\"prerelease\":false,\"body\":\"Fixes \\u00e7 \\ud83d\\ude00\",\"assets\":[" + assets + "]}";
 }
 int main(int argc, char** argv) {
     const auto base = fs::temp_directory_path() / ("openshao-updater-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     try {
-        Require(update::ReleaseNotesUrl("0.4.1") == "https://github.com/OAleex/OpenShao/releases/tag/v0.4.1",
+        Require(update::ReleaseNotesUrl("0.4.1") == "https://github.com/undecuple/OnlineShao/releases/tag/v0.4.1",
                 "Release notes must open the installed version instead of the latest release");
         const std::string hash(64, 'a');
         auto parsed = update::ParseLatest(Release("v0.3.1", "sha256:" + std::string(64, 'A'), true));
@@ -43,6 +45,19 @@ int main(int argc, char** argv) {
         Require(update::ChecksumFor(hash + "  other.zip\r\n" + std::string(64, 'B') + " *" + update::PackageName("0.4.0") + "\n", update::PackageName("0.4.0")) == std::string(64, 'b'),
                 "Checksum listings must match the file name");
         Require(update::ChecksumFor("not a hash  file\n", "file").empty(), "Invalid checksum rows must be ignored");
+
+        // OnlineShao versions: upstream version plus "-online.N".
+        Require(mods::CompareVersions("0.6.0-online.2", "0.6.0-online.1") > 0, "A later online build must be newer");
+        Require(mods::CompareVersions("0.6.0-online.10", "0.6.0-online.9") > 0, "Online build numbers must compare as numbers");
+        Require(mods::CompareVersions("0.7.0-online.1", "0.6.0-online.12") > 0, "A later upstream version must be newer");
+        Require(mods::CompareVersions("0.6.0-online.1", "0.6.0-online.1") == 0, "Equal online versions must be current");
+        Require(std::string_view(mods::RecompVersion).starts_with(mods::CompatibleVersion) &&
+                mods::CompatibleVersion.find("-online.") == std::string_view::npos, "Mod compatibility must drop the online suffix");
+        const auto online = update::ParseLatest(Release("v0.6.0-online.2", "sha256:" + hash, true));
+        Require(online.version == "0.6.0-online.2" && online.package_name == update::PackageName("0.6.0-online.2") &&
+                online.package_url.ends_with(online.package_name), "An online release must select its package");
+        Require(update::ReleaseNotesUrl("0.6.0-online.1") == "https://github.com/undecuple/OnlineShao/releases/tag/v0.6.0-online.1",
+                "Release notes must open the fork's release");
 
         // Real packages created by tools/package_release.py, passed by tests/updater_test.py.
         if (argc > 1) {

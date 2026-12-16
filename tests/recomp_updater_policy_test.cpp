@@ -33,7 +33,7 @@ void Write(const fs::path& path, std::string_view value) {
 
 std::string Metadata(std::string_view version) {
     return "{\"tag_name\":\"v" + std::string(version) +
-           "\",\"html_url\":\"https://github.com/OAleex/OpenShao/releases/latest\",\"assets\":[]}";
+           "\",\"html_url\":\"https://github.com/undecuple/OnlineShao/releases/latest\",\"assets\":[]}";
 }
 
 void SetCheckTime(const fs::path& cache, int64_t attempted, int64_t blocked = 0) {

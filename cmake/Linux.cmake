@@ -43,7 +43,7 @@ target_include_directories(OpenShao PRIVATE src src/linux/compat resources "${OP
     "${sdl3_SOURCE_DIR}/include")
 target_include_directories(OpenShao SYSTEM PRIVATE "${imgui_SOURCE_DIR}")
 target_compile_definitions(OpenShao PRIVATE _CRT_SECURE_NO_WARNINGS VK_NO_PROTOTYPES IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
-set_source_files_properties(src/linux/linux_main.cpp PROPERTIES COMPILE_DEFINITIONS "OPENSHAO_RECOMP_VERSION=\"${PROJECT_VERSION}\"")
+set_source_files_properties(src/linux/linux_main.cpp PROPERTIES COMPILE_DEFINITIONS "OPENSHAO_RECOMP_VERSION=\"${OPENSHAO_VERSION}\"")
 target_compile_options(OpenShao PRIVATE -fno-strict-aliasing -march=x86-64-v2)
 # libstdc++ and libgcc go into the executable: the player's distribution only has to supply glibc
 target_link_options(OpenShao PRIVATE -fuse-ld=lld -static-libstdc++ -static-libgcc)

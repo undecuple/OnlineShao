@@ -1,0 +1,45 @@
+# Release build image: Linux on glibc 2.35 (Ubuntu 22.04) with LLVM 21, and Windows x64 through llvm-mingw.
+# Holds tools only. The game file is mounted read-only at build time and never enters an image layer.
+# Pinned by digest (the multi-arch index, 2026-12-15); bump the tag and digest together.
+FROM docker.io/library/ubuntu:22.04@sha256:a0b716734eb8e9685ff19798fd8a66c14d38b58ecc58a297e15adf5e10af012d
+
+ARG LLVM=21
+ARG CMAKE_VERSION=3.31.12
+ARG CMAKE_SHA256=0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c
+# llvm-mingw 20251216 ships LLVM 21.1.8, the version the Windows build documents. MinGW names the XAudio2 import
+# library after its DLL (xaudio2_9); the link line asks for xaudio2.
+ARG LLVM_MINGW=20251216
+ARG LLVM_MINGW_SHA256=db561734a05eb4a0695d5e901aadd6c1cda74bba4c9e102b677f81c6fd59849a
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg xz-utils \
+    && curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-${LLVM} main" \
+        > /etc/apt/sources.list.d/llvm.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        clang-${LLVM} lld-${LLVM} llvm-${LLVM} libstdc++-12-dev ninja-build git python3.11 pkg-config \
+        libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
+        libxkbcommon-dev libwayland-dev libwayland-bin wayland-protocols libdecor-0-dev libasound2-dev libpulse-dev \
+        libpipewire-0.3-dev libdbus-1-dev libudev-dev libusb-1.0-0-dev xvfb xauth \
+    && rm -rf /var/lib/apt/lists/* \
+    && for tool in clang clang++ ld.lld llvm-objdump llvm-ar llvm-ranlib; do \
+        ln -s /usr/bin/${tool}-${LLVM} /usr/local/bin/${tool}; done \
+    && ln -s /usr/bin/python3.11 /usr/local/bin/python3
+
+RUN curl -fsSLo /tmp/cmake.tgz \
+        https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz \
+    && echo "${CMAKE_SHA256}  /tmp/cmake.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/cmake.tgz -C /opt && rm /tmp/cmake.tgz \
+    && rm -rf /opt/cmake-${CMAKE_VERSION}-linux-x86_64/doc /opt/cmake-${CMAKE_VERSION}-linux-x86_64/man \
+    && for tool in cmake ctest; do ln -s /opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/${tool} /usr/local/bin/${tool}; done
+
+RUN curl -fsSLo /tmp/llvm-mingw.tar.xz \
+        https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW}/llvm-mingw-${LLVM_MINGW}-ucrt-ubuntu-22.04-x86_64.tar.xz \
+    && echo "${LLVM_MINGW_SHA256}  /tmp/llvm-mingw.tar.xz" | sha256sum -c - \
+    && mkdir /opt/llvm-mingw && tar -xJf /tmp/llvm-mingw.tar.xz -C /opt/llvm-mingw --strip-components=1 \
+    && rm -rf /tmp/llvm-mingw.tar.xz /opt/llvm-mingw/aarch64-w64-mingw32 /opt/llvm-mingw/armv7-w64-mingw32 \
+        /opt/llvm-mingw/i686-w64-mingw32 \
+    && ln -s libxaudio2_9.a /opt/llvm-mingw/x86_64-w64-mingw32/lib/libxaudio2.a
+
+ENV LLVM_MINGW_ROOT=/opt/llvm-mingw
+WORKDIR /src

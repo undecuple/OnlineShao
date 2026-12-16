@@ -28,7 +28,7 @@ int main() {
           "automatic resolution is reported as the desktop size");
 
     const auto bug = IssueLink(IssueKind::Bug, "line 1\nline 2");
-    Check(bug == "https://github.com/OAleex/OpenShao/issues/new?template=bug_report.yml&environment=line%201%0Aline%202",
+    Check(bug == "https://github.com/undecuple/OnlineShao/issues/new?template=bug_report.yml&environment=line%201%0Aline%202",
           "bug link selects the bug form and fills the environment field");
     Check(IssueLink(IssueKind::Crash, "").find("template=crash.yml&environment=") != std::string::npos,
           "crash link selects the crash form");

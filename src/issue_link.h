@@ -1,11 +1,12 @@
 #pragma once
+#include "project_repository.h"
 #include <string>
 #include <string_view>
 #include "launcher_settings.h"
 
 // GitHub issue-form links with display/gameplay settings only (no paths, accounts or hardware IDs).
 namespace openshao::support {
-inline constexpr std::string_view IssuesUrl = "https://github.com/OAleex/OpenShao/issues/new";
+inline constexpr std::string_view IssuesUrl = "https://github.com/" OPENSHAO_REPOSITORY "/issues/new";
 enum class IssueKind { Bug, Crash };
 
 inline std::string PercentEncode(std::string_view text) {

@@ -1,0 +1,44 @@
+# A pushed v* tag gets a draft release with its notes. Nothing is built here: the packages are built locally with
+# tools/release_local.py, because the build needs the original game file, which never reaches GitHub.
+name: Release draft
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Collect the release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 tools/release_notes.py "$TAG" > "$RUNNER_TEMP/notes.md"
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            echo "A release for $TAG already exists; its notes are left unchanged."
+            exit 0
+          fi
+          # v<upstream>-online.<n> is a stable release; any other suffix marks a prerelease, which the updater skips.
+          prerelease=()
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-online\.[0-9]+$ ]]; then prerelease=(--prerelease); fi
+          gh release create "$TAG" --repo "$REPO" --draft --verify-tag "${prerelease[@]}" \
+            --title "${REPO#*/} ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"

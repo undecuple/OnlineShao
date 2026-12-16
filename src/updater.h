@@ -9,12 +9,13 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+#include "project_repository.h"
 
 namespace openshao::update {
-inline constexpr const char* kLatestReleaseUrl = "https://api.github.com/repos/OAleex/OpenShao/releases/latest";
-inline constexpr const char* kReleasesPage = "https://github.com/OAleex/OpenShao/releases/latest";
+inline constexpr const char* kLatestReleaseUrl = "https://api.github.com/repos/" OPENSHAO_REPOSITORY "/releases/latest";
+inline constexpr const char* kReleasesPage = "https://github.com/" OPENSHAO_REPOSITORY "/releases/latest";
 inline std::string ReleaseNotesUrl(std::string_view version) {
-    return "https://github.com/OAleex/OpenShao/releases/tag/v" + std::string(version);
+    return "https://github.com/" OPENSHAO_REPOSITORY "/releases/tag/v" + std::string(version);
 }
 
 struct Release {

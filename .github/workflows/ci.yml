@@ -1,0 +1,46 @@
+# Checks that run without the original game: the full build and most tests need default.xbe and run locally.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: No game files are tracked
+        run: python3 tools/check_no_game_files.py
+
+      - name: Workflows parse
+        run: |
+          python3 - <<'EOF'
+          import pathlib, yaml
+          for path in sorted(pathlib.Path('.github/workflows').glob('*.yml')):
+              data = yaml.safe_load(path.read_text())
+              assert isinstance(data, dict) and 'jobs' in data, path
+              print('ok', path)
+          EOF
+
+      - name: Python syntax
+        run: python3 -m compileall -q tools tests
+
+      - name: Tests without a build
+        run: |
+          set -e
+          for test in menu_text_catalog_test language_pack_test recomp_package_test mod_targets_test \
+                      recomp_campaign_runtime_commands_test; do
+            echo "::group::$test"
+            python3 "tests/$test.py"
+            echo "::endgroup::"
+          done
+          python3 tests/release_tooling_test.py

@@ -123,7 +123,7 @@ Manifest ParseManifest(std::string_view json) {
     if((schema!=1&&schema!=2)||Text(j.At("game"),"xbe_sha256")!=GameSha256) throw std::runtime_error("This mod requires a different game version");
     if(!m.unsupported_reason.empty())throw std::runtime_error(m.unsupported_reason);
     m.version=Text(j,"version"); m.recomp=Text(j,"recomp"); m.raw=json;
-    CompareVersions(m.version,m.version); if(CompareVersions(m.recomp,RecompVersion)>0) throw std::runtime_error("Update OpenShao before installing this mod");
+    CompareVersions(m.version,m.version); if(CompareVersions(m.recomp,CompatibleVersion)>0) throw std::runtime_error("Update OpenShao before installing this mod");
     std::set<std::string> paths;
     auto unique=[&](const std::string& p) { Path(p); std::string key=p; for(auto& c:key) if(c>='A'&&c<='Z') c+=32;
         if(key=="mod.json"||key=="manifest.json"||key.ends_with(".xdelta")||!paths.insert(key).second) throw std::runtime_error("Reserved or duplicate payload path"); };

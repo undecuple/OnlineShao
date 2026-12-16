@@ -1170,7 +1170,7 @@ void AboutPage(Session&, const Canvas& c, float W, float) {
     const float right = W - 48, wrap = std::min(720.f, right - 48);
     if (Link("Licenses##about", c, right, 112, T("about.licenses"), true)) OpenLocation(files::Utf8(app::ExeDir() / "licenses"));
     const float licenses = c.Measure(Weight::Medium, 19, T("about.licenses")).x;
-    if (Link("Project page##about", c, right - licenses - 28, 112, T("about.project"), true)) OpenLocation("https://github.com/OAleex/OpenShao");
+    if (Link("Project page##about", c, right - licenses - 28, 112, T("about.project"), true)) OpenLocation("https://github.com/" OPENSHAO_REPOSITORY);
     c.Rule(48, right, 200);
     struct Paragraph { Weight weight; float size; uint32_t rgb; const char* text; };
     const Paragraph paragraphs[] = {
