@@ -131,6 +131,7 @@ int Configure() {
         else if (arg == L"--replay" && i + 1 < argc) options.replay = argv[++i];
         else if (arg == L"--hash-out" && i + 1 < argc) options.hash_out = argv[++i];
         else if (arg == L"--hash-every" && i + 1 < argc) options.hash_every = unsigned(number(argv[++i], 36000));
+        else if (arg == L"--seed" && i + 1 < argc) options.seed = uint32_t(number(argv[++i], UINT32_MAX));
         else if (arg == L"--timeout" && i + 1 < argc) {
             const wchar_t* value = argv[++i];
             wchar_t* end = nullptr;
@@ -149,6 +150,7 @@ int Configure() {
     if ((options.hash_every || !options.hash_out.empty()) && options.record.empty() && options.replay.empty()) invalid = true;
     if (!options.record.empty() && (options.hash_every != 0) != !options.hash_out.empty()) invalid = true;
     if (!options.replay.empty() && options.hash_out.empty() && options.hash_every) invalid = true;
+    if (options.seed && options.record.empty()) invalid = true;
     if ((!options.record.empty() || !options.replay.empty()) && (options.host_test || options.setup || options.configure_only ||
         options.validate_disc || options.validate_language_pack || options.resume_main_menu || options.virtual_gamepads)) invalid = true;
     if ((options.background && !options.timeout) || (options.host_test && !options.background)) invalid = true;
@@ -167,7 +169,7 @@ int Configure() {
            options.validate_disc || options.validate_language_pack)invalid=true;
     }
     if (invalid) {
-        std::fprintf(stderr, "Usage: OpenShao [--configure | --no-launcher | --setup] [--disc game.iso | --game folder] [--register-disc game.iso | --validate-disc game.iso] [--validate-language-pack] [--language-pack folder] [--paths] [--data-dir folder] [--save-dir folder | --portable-saves] [--record file.smrec | --replay file.smrec] [--hash-every frames --hash-out report.jsonl]\n");
+        std::fprintf(stderr, "Usage: OpenShao [--configure | --no-launcher | --setup] [--disc game.iso | --game folder] [--register-disc game.iso | --validate-disc game.iso] [--validate-language-pack] [--language-pack folder] [--paths] [--data-dir folder] [--save-dir folder | --portable-saves] [--record file.smrec [--seed number] | --replay file.smrec] [--hash-every frames --hash-out report.jsonl]\n");
         return 2;
     }
 #ifdef _WIN32
@@ -211,7 +213,7 @@ int Configure() {
         return 1;
     }
     options.data_dir = paths::Root();
-    netplay::session::Configure({options.record, options.replay, options.hash_out, options.hash_every});
+    netplay::session::Configure({options.record, options.replay, options.hash_out, options.hash_every, options.seed});
     return 0;
 }
 

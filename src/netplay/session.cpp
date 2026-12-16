@@ -39,6 +39,7 @@ struct State {
     std::FILE* report = nullptr;
     uint32_t frame = 0;  // boundaries passed; the published sample has this index
     unsigned hash_every = 0;
+    uint32_t seed = 0;
     uint64_t snapshots = 0;
 };
 std::atomic<input::Pad (*)(int)> g_live{nullptr};
@@ -106,8 +107,9 @@ std::map<std::string, std::string> Conditions(const fs::path& save_directory) {
         {"mods_fingerprint", FolderFingerprint(paths::Mods())},
     };
 }
-std::string MetadataJson(const std::map<std::string, std::string>& conditions, unsigned hash_every) {
-    std::string json = "{\"format\":1,\"hash_every\":" + std::to_string(hash_every) + ",\"conditions\":{";
+std::string MetadataJson(const std::map<std::string, std::string>& conditions, unsigned hash_every, uint32_t seed) {
+    std::string json = "{\"format\":1,\"hash_every\":" + std::to_string(hash_every) + ",\"seed\":" + std::to_string(seed) +
+        ",\"conditions\":{";
     bool first = true;
     for (const auto& [key, value] : conditions) {
         json += (first ? "\"" : ",\"") + key + "\":\"" + Escape(value) + "\"";
@@ -181,6 +183,7 @@ void SetLiveSource(input::Pad (*live)(int)) { g_live.store(live); }
 bool Requested() { auto& s = S(); std::lock_guard guard(s.lock); return s.mode != Mode::Off; }
 bool Active() { auto& s = S(); std::lock_guard guard(s.lock); return s.started && !s.finished; }
 bool Replaying() { auto& s = S(); std::lock_guard guard(s.lock); return s.mode == Mode::Replay && s.started; }
+uint32_t Seed() { auto& s = S(); std::lock_guard guard(s.lock); return s.seed; }
 
 bool Start(const fs::path& save_directory, std::string& error) {
     auto& s = S();
@@ -189,7 +192,8 @@ bool Start(const fs::path& save_directory, std::string& error) {
     const auto conditions = Conditions(save_directory);
     if (s.mode == Mode::Record) {
         s.hash_every = s.settings.hash_every;
-        if (!s.writer.Open(s.settings.record, MetadataJson(conditions, s.hash_every), error)) return false;
+        s.seed = s.settings.seed;
+        if (!s.writer.Open(s.settings.record, MetadataJson(conditions, s.hash_every, s.seed), error)) return false;
     } else {
         if (!s.reader.Open(s.settings.replay, error)) return false;
         mods::Json meta;
@@ -203,6 +207,8 @@ bool Start(const fs::path& save_directory, std::string& error) {
         if (!mismatched.empty()) { error = "replay conditions differ from the recording: " + mismatched; return false; }
         if (!s.reader.Frames()) { error = "the recording has no frames"; return false; }
         s.hash_every = s.settings.hash_every ? s.settings.hash_every : unsigned(meta.At("hash_every").Number());
+        // Recordings made before the seed was stored booted from the clock; 0 is the default seed.
+        s.seed = meta.Has("seed") ? uint32_t(meta.At("seed").Number()) : 0;
     }
     if (!s.settings.hash_out.empty()) {
         s.report = OpenWrite(s.settings.hash_out);
@@ -221,7 +227,7 @@ bool Start(const fs::path& save_directory, std::string& error) {
     s.inputs.Publish(0, first);
     s.started = true;
     std::atexit([] { Finish(); });
-    LOGR("netplay: %s started (hash every %u frames)", s.mode == Mode::Record ? "recording" : "replay", s.hash_every);
+    LOGR("netplay: %s started (hash every %u frames, seed %u)", s.mode == Mode::Record ? "recording" : "replay", s.hash_every, s.seed);
     return true;
 }
 
