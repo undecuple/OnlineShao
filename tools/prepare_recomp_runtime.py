@@ -361,7 +361,7 @@ def adapt_scheduler_vblank(text, replace_once):
     block (count, swaps shown, shown flag) on the guest thread that creates the device, not the host blank thread at a
     host-timed moment, and registers OpenshaoVirtualBlank with VBlankRunHook. The token holder calls that at the switch
     point that crosses a blank on V: the blank's count, event and title callback (end = false), and the event's reset 1 ms
-    of V later (end = true). The SDK's blank thread keeps the stage-1 session branch: a host-only tick that touches no
+    of V later (end = true). The SDK's blank thread keeps the session branch: a host-only tick that touches no
     guest memory and runs no guest code, which is "does nothing" for the guest. Outside a session, and on the opt-out
     path, nothing changes.
     """
