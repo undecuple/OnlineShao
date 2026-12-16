@@ -34,6 +34,7 @@ bool HideMainCaption(std::string_view id){return survival_overlay && id.starts_w
 void DrawMenu(X86Context&,unsigned){++survival_overlay_draws;}
 bool MenuInput(X86Context&,uint8_t*,bool){return survival_input_consumed;}
 }
+namespace openshao::netplay::session {bool Active(){return false;}}
 static bool persist_fails=false,prepare_fails=false,commit_fails=false;
 static unsigned persisted=0,prepared=0,committed=0,cancelled=0;
 static openshao::launcher::Settings last_saved;
