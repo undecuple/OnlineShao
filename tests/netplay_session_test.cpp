@@ -1,0 +1,162 @@
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <string>
+#include "host.h"
+#include "kernel/kernel.h"
+#include "netplay/recording.h"
+#include "netplay/session.h"
+#include "runtime_paths.h"
+
+// A recording session end to end with the kernel stubbed: session.cpp, title_hooks.cpp, the recording
+// writer and reader, the input script and the state hash are the production code.
+namespace fs = std::filesystem;
+using namespace openshao::netplay;
+static unsigned failures = 0;
+static void Check(bool ok, const char* what) {
+    if (!ok) { std::printf("FAIL: %s\n", what); ++failures; }
+}
+
+namespace {
+std::array<uint8_t, 8 << 20> memory{};
+X86Context thread_context{};
+fs::path root;
+unsigned original_blanks = 0, callbacks = 0, exit_requests = 0;
+uint32_t last_blank_frame = 0;
+}
+X86_EXTERN_FUNC(sub_00119030);
+X86_EXTERN_FUNC(sub_000EDCE9);
+X86_EXTERN_FUNC(sub_000F490E);
+// The game's own routines the hooks wrap.
+extern "C" void __imp__sub_00119030(X86Context&, uint8_t*) { ++original_blanks; }
+extern "C" void __imp__sub_000EDCE9(X86Context&, uint8_t*) { kernel::W32(0x50C524, 0x11111111); }
+extern "C" void __imp__sub_000F490E(X86Context& ctx, uint8_t*) {
+    const uint32_t out = kernel::R32(ctx.esp + 4);
+    const uint16_t wall[8]{2024, 6, 3, 11, 12, 13, 14, 15};
+    for (unsigned i = 0; i < 8; ++i) kernel::W16(out + i * 2, wall[i]);
+}
+extern "C" void __imp__sub_0015A430(X86Context&, uint8_t*) {}
+namespace logx {
+void Write(Level, const char*, ...) {}
+void Flush() {}
+}
+namespace kernel {
+uint8_t* g_base = memory.data();
+X86Context& CurrentContext() { return thread_context; }
+Thread* Current() { return nullptr; }
+// The only guest call a session makes is the title's vblank callback; the real guest reaches the hook.
+uint32_t CallGuest(X86Context& ctx, uint32_t fn, const uint32_t* args, size_t count) {
+    if (fn != 0x119030 || count != 1) std::abort();
+    ++callbacks;
+    last_blank_frame = R32(args[0]);
+    sub_00119030(ctx, g_base);
+    return 0;
+}
+}
+namespace mem {
+bool IsCommitted(uint32_t va) { return va < 0x12000; }
+uint32_t AllocSystem(uint32_t, uint32_t) { return 0x700000; }
+}
+namespace openshao {
+bool RequestExit() { ++exit_requests; return true; }
+namespace paths {
+std::filesystem::path Config() { return root / "settings.toml"; }
+std::filesystem::path Cache() { return root / "cache"; }
+std::filesystem::path Mods() { return root / "mods"; }
+}
+}
+
+int main(int argc, char** argv) {
+    root = fs::path(argc > 1 ? argv[1] : ".") / "netplay-session-test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "saves");
+    kernel::W32(0x10104, 0x10000);  // XBE header: base address and image size
+    kernel::W32(0x1010C, 0x2000);
+    X86Context ctx{};
+    ctx.esp = 0x300000;
+    const uint32_t out = 0x301000;
+    kernel::W32(ctx.esp + 4, out);
+
+    // Outside a session every hook forwards to the game and changes nothing.
+    Check(!session::Requested() && !session::Active() && session::Seed() == 0, "no session by default");
+    sub_00119030(ctx, kernel::g_base);
+    Check(original_blanks == 1 && ctx.esp == 0x300000, "the host vblank reaches the game outside a session");
+    sub_000EDCE9(ctx, kernel::g_base);
+    Check(kernel::R32(0x50C524) == 0x11111111, "the cookie is the game's outside a session");
+    sub_000F490E(ctx, kernel::g_base);
+    Check(kernel::G<uint16_t>(out) == 2024 && kernel::G<uint16_t>(out + 14) == 15, "the clock is the game's outside a session");
+
+    {
+        std::ofstream script(root / "script.txt");
+        script << "0-9 0 start\n5 end\n";
+    }
+    session::Settings settings;
+    settings.record = root / "t.smrec";
+    settings.hash_out = root / "hash.jsonl";
+    settings.hash_every = 2;
+    settings.seed = 123456789;
+    settings.input_script = root / "script.txt";
+    session::Configure(settings);
+    Check(session::Requested() && !session::Active(), "requested before Start, not active");
+    sub_00119030(ctx, kernel::g_base);
+    Check(original_blanks == 2, "the host vblank still counts before Start");
+    std::string error;
+    Check(session::Start(root / "saves", error), "the session starts");
+    if (!error.empty()) std::printf("error: %s\n", error.c_str());
+    Check(session::Active() && session::Seed() == 123456789, "active with the seed");
+
+    Check(session::Poll(0).connected && session::Poll(0).buttons == 0x10, "frame 0 input comes from the script");
+    Check(session::Poll(1).connected && !session::Poll(2).connected && !session::Poll(3).connected, "ports 0 and 1 are connected");
+
+    const unsigned blanks = original_blanks;
+    sub_00119030(ctx, kernel::g_base);
+    Check(original_blanks == blanks && ctx.esp == 0x300004, "the host vblank is dropped and its return popped in a session");
+    ctx.esp = 0x300000;
+    sub_000EDCE9(ctx, kernel::g_base);
+    Check(kernel::R32(0x50C524) == 0xBB40E64E, "the cookie is pinned");
+    sub_000F490E(ctx, kernel::g_base);
+    // Seed 123456789 ms: 1 day 10:17:36.789, so 2 January 2005, a Sunday.
+    const uint16_t expected[8]{2005, 1, 0, 2, 10, 17, 36, 789};
+    bool time_ok = true;
+    for (unsigned i = 0; i < 8; ++i) time_ok &= kernel::G<uint16_t>(out + i * 2) == expected[i];
+    Check(time_ok, "the clock is derived from the seed");
+    const uint32_t a = session::HostRandom(1), b = session::HostRandom(1), c = session::HostRandom(2);
+    Check(std::set<uint32_t>{a, b, c}.size() == 3, "host draws differ by count and by site");
+
+    for (unsigned i = 0; i < 5; ++i) session::FrameBoundary();
+    Check(callbacks == 4 && last_blank_frame == 4, "each Swap runs the vblank callback once, until the script ends");
+    Check(original_blanks == blanks + 4, "the callback inside a Swap reaches the game's routine");
+    Check(exit_requests == 1 && !session::Active(), "the end line finishes the session and asks to exit");
+    ctx.esp = 0x300000;
+    sub_00119030(ctx, kernel::g_base);
+    Check(original_blanks == blanks + 5 && ctx.esp == 0x300000, "the host vblank counts again after the session");
+
+    RecordingReader reader;
+    Check(reader.Open(root / "t.smrec", error), "the recording opens");
+    Check(reader.Frames() == 5, "frames 0 to end-1 are recorded");
+    const auto& meta = reader.Metadata();
+    Check(meta.find("\"format\":2") != std::string::npos && meta.find("\"rules\":\"") != std::string::npos &&
+          meta.find("\"seed\":123456789") != std::string::npos, "the metadata holds format, rules and seed");
+    FrameSample frame{};
+    Check(reader.Frame(4, frame) && frame[0].buttons == 0x10 && frame[0].connected && frame[1].connected &&
+          !frame[2].connected && !frame[3].connected, "the last frame keeps the port mask and the input");
+
+    std::ifstream report(root / "hash.jsonl");
+    unsigned snapshots = 0;
+    std::string line, last;
+    while (std::getline(report, line)) {
+        if (line.rfind("{\"frame\":", 0) == 0) ++snapshots;
+        last = line;
+    }
+    Check(snapshots == 2, "snapshots at frames 2 and 4");
+    Check(last.find("\"snapshots\":2") != std::string::npos && last.find("\"complete\":true") != std::string::npos,
+          "the report footer is complete");
+    if (failures) return 1;
+    std::printf("netplay session: all checks passed\n");
+    return 0;
+}
