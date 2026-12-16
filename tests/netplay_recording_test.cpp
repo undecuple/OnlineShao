@@ -40,7 +40,7 @@ static bool Opens(const fs::path& p, std::string& error) {
     return r.Open(p, error);
 }
 int main(int argc, char** argv) {
-    const fs::path dir = fs::path(argc > 1 ? argv[1] : ".") / "netplay_recording_test";
+    const fs::path dir = fs::path(argc > 1 ? argv[1] : ".") / "netplay-recording-test";
     fs::create_directories(dir);
     const char digits[] = "123456789";
     Check(Crc32c(digits, 9) == 0xE3069283u, "CRC32C matches the standard check value");
