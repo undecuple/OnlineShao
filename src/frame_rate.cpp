@@ -1,5 +1,6 @@
 #include "frame_rate.h"
 #include "app/app.h"
+#include "netplay/session.h"
 #include <chrono>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -12,6 +13,8 @@
 
 namespace openshao::frames {
 int Target() {
+    // Above 60 Hz a wall clock decides how many native updates a Swap runs; a session needs exactly one.
+    if(netplay::session::Requested())return 60;
     if(!synchronize.load(std::memory_order_relaxed))return target_rate.load(std::memory_order_relaxed);
     using Clock=std::chrono::steady_clock;
     static thread_local auto next=Clock::time_point{};
