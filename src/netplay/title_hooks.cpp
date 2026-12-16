@@ -40,7 +40,10 @@ X86_FUNC(sub_00119030) {
     using namespace openshao::netplay;
     // Active, not Requested: before Start and after Finish the host thread's blank counts again.
     if (!session::Active() || title::swap_blank) { __imp__sub_00119030(ctx, base); return; }
-    ctx.esp += 4;  // stdcall, one argument: the host thread's blank is ignored in a session
+    // Drops the host thread's blank. esp points at the return address, so += 4 pops only that: it assumes a
+    // cdecl callee that leaves its one argument to the caller. The callee's ret is unverified (a stdcall
+    // "ret 4" would need += 8).
+    ctx.esp += 4;
 }
 
 // The CRT security cookie (0x50C524) mixes the system time, tick count and performance counter.
