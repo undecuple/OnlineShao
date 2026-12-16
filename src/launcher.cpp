@@ -1489,6 +1489,10 @@ public:
 #else
             << "false"
 #endif
+            << ",\"online_phase\":" << int(s.online_status.phase) << ",\"online_code\":\"" << Escape(s.online_status.code)
+            << "\",\"online_error\":\"" << Escape(s.online_error_key) << "\",\"online_connected\":"
+            << (s.online_status.connected ? "true" : "false") << ",\"online_ping\":" << s.online_status.ping_ms
+            << ",\"online_relay\":" << (s.online_status.relay ? "true" : "false")
             << ",\"mods_busy\":" << (view.busy ? "true" : "false") << ",\"mods_error\":\"" << Escape(view.error) << "\",\"mods\":[";
         bool first = true;
         for (const auto& mod : mods::DisplayMods(view)) {
@@ -1550,6 +1554,26 @@ private:
         else if (command == "language") s.ChooseLanguage(argument);
         else if (command == "language-confirm") s.ConfirmLanguage();
         else if (command == "language-back") s.LeaveLanguage();
+        else if (command == "online-server") {
+            s.LoadOnline();
+            std::snprintf(s.server_buffer, sizeof s.server_buffer, "%s", argument.c_str());
+        }
+        else if (command == "online-delay") {
+            s.LoadOnline();
+            s.online_prefs.delay = argument == "auto" ? 0u : unsigned(std::clamp(std::atoi(argument.c_str()), 1, 8));
+        }
+        else if (command == "online-quick" || command == "online-host") {
+            s.LoadOnline();
+            netplay::rendezvous::MatchRequest request;
+            request.mode = command == "online-quick" ? netplay::rendezvous::MatchMode::Quick : netplay::rendezvous::MatchMode::Host;
+            s.StartOnlineJob(std::move(request));
+        }
+        else if (command == "online-join") {
+            s.LoadOnline();
+            std::snprintf(s.code_buffer, sizeof s.code_buffer, "%s", argument.c_str());
+            s.JoinFromCode();
+        }
+        else if (command == "online-cancel") s.CancelOnline();
         else if (command == "mod-remove") {
             for (const auto& mod : mods::DisplayMods(s.mods->View())) if (mod.id == argument) s.RemoveMod(mod);
         }
