@@ -13,7 +13,7 @@ Online play is an **early test**: read [What it does not do yet](#what-it-does-n
   - **Quick play:** a random opponent.
   - **Play with a friend:** a private room with an 8-symbol code.
 - **Only matching installs meet.** The server matches you only with players who have the same OnlineShao build, the same
-  settings and the same game files.
+  settings and the same game cache.
 - **Direct when it can be.** The two PCs connect to each other directly when their networks allow it. If they cannot, and the
   server offers a relay, the game data goes through the server instead.
 - **Input delay.** Your controller input takes effect a couple of frames later on both screens, so a slow packet does not
