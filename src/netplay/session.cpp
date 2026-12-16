@@ -22,6 +22,7 @@
 #include "kernel/kernel.h"
 #include "mods/json.h"
 #include "mods/sha256.h"
+#include "netplay/audio_session.h"
 #include "netplay/frame_input.h"
 #include "netplay/input_script.h"
 #include "netplay/lockstep.h"
@@ -596,6 +597,10 @@ void FrameBoundary() {
         if (!RequestExit()) std::exit(0);
         return;
     }
+    // Outside the session lock: the mixer renders this frame's audio and runs the completion callbacks it produced, which
+    // are guest code. The calling thread is the one that ends the frame, so they run between the same two frames on
+    // every copy.
+    audio_session::AudioFrameBoundary(frame);
     // Outside the lock: the callback is guest code and may poll input.
     title::SwapBlank(frame);
 }

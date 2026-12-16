@@ -47,6 +47,58 @@ def adapt_session_clock(text, replace_once):
     return text
 
 
+def adapt_audio_session(text, replace_once):
+    """The DirectSound mixer advances by frames during a netplay session (src/netplay/audio_frames.h).
+
+    In a session the frame boundary renders one game frame of output and hands the packet completion callbacks it produced
+    to the "dsound" host thread (src/audio_session_runtime.inl); the sound device only reads a ring buffer, and the host
+    thread's steady_clock fallback never runs. Outside a session nothing changes. Apply this after adapt_audio: every
+    anchor below is SDK text that adapt_audio leaves alone.
+    """
+    text = ('#include "netplay/audio_frames.h"\n#include "netplay/audio_session.h"\n'
+            '#include "netplay/session_clock.h"\n#include <mutex>\n' + text)
+    # The helpers sit before Start(), which uses them, inside the anonymous namespace.
+    text = replace_once(text, 'void Start() {\n    if (g_started) return;\n',
+        '#include "audio_session_runtime.inl"\n\nvoid Start() {\n    if (g_started) return;\n')
+    # The device calls DeviceRender, which reads the ring in a session; the frame boundary reaches the mixer through the hook.
+    text = replace_once(text, '    audio::StartOutput(Render);\n',
+        '    openshao::netplay::audio_session::SetFrameHook(SessionFrameHook);\n'
+        '    audio::StartOutput(DeviceRender);\n')
+    # The host thread runs the callbacks the frame boundary hands it, and in a session never the steady_clock fallback.
+    text = replace_once(text,
+        '            std::vector<Done> done;\n'
+        '            {\n'
+        '                std::unique_lock<std::recursive_mutex> lock(g_lock);\n'
+        '                g_done_cv.wait_for(lock, std::chrono::milliseconds(50));\n'
+        '                if (NowMs() - g_pumped < kPumpMs) continue;\n'
+        '                done.assign(g_done.begin(), g_done.end());\n'
+        '                g_done.clear();\n'
+        '            }\n'
+        '            Run(ctx, done);\n',
+        '            std::vector<Done> done;\n'
+        '            bool handed = false;\n'
+        '            {\n'
+        '                std::unique_lock<std::recursive_mutex> lock(g_lock);\n'
+        '                g_done_cv.wait_for(lock, std::chrono::milliseconds(50), [] { return g_handoff_pending; });\n'
+        '                if (g_handoff_pending) {  // a session: the frame boundary gave these callbacks and is waiting for them\n'
+        '                    done.swap(g_handoff);\n'
+        '                    g_handoff_pending = false;\n'
+        '                    handed = true;\n'
+        '                } else if (SessionAudio() || NowMs() - g_pumped < kPumpMs) {\n'
+        '                    continue;  // in a session the host clock decides nothing\n'
+        '                } else {\n'
+        '                    done.assign(g_done.begin(), g_done.end());\n'
+        '                    g_done.clear();\n'
+        '                }\n'
+        '            }\n'
+        '            Run(ctx, done);\n'
+        '            if (handed) FinishHandoff();\n')
+    # A title that pumps the callbacks itself keeps doing so in a session.
+    text = replace_once(text, 'HLE_STDCALL(DirectSoundDoWork, 0) {\n    g_pumped = NowMs();\n',
+        'HLE_STDCALL(DirectSoundDoWork, 0) {\n    g_pumped = NowMs();\n    if (SessionAudio()) g_title_pumps.store(true);\n')
+    return text
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", required=True, type=Path)
@@ -564,6 +616,7 @@ uint32_t OpenOnDisc(''')
     dsound = (args.sdk / "runtime/xdk/dsound.cpp").read_text(encoding="utf-8")
     from prepare_audio_runtime import adapt as adapt_audio
     dsound = adapt_audio(dsound)
+    dsound = adapt_audio_session(dsound, replace_once)
     dsound += '\n#include "audio_compat.inl"\n#include "audio_audit.inl"\n'
     (args.out / "dsound.cpp").write_text(dsound, encoding="utf-8")
     for call in (

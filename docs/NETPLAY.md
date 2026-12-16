@@ -57,6 +57,16 @@ These changes apply only while `--record`, `--replay` or an [online session](#on
 - **Host timers.** The campaign pause lock (it removes Start from the input) counts its 500 ms lease in frames.
   The audio load wait (`0x123920`) no longer gives up after 16.667 ms: it waits for the sound header to finish loading,
   with a limit of 8000 polls (about 2 s) only as a guard against a read that never completes.
+- **Audio.** The DirectSound mixer advances by frames, not by the sound device's clock. At each frame boundary
+  (`audio_session.h`, called from `session.cpp` after the session lock is released) the mixer renders exactly one game frame of output
+  (800 frames at the mixer's 48000 Hz; other rates use an exact accumulator, so 60 boundaries are one second) into a ring buffer.
+  Voice positions, `GetStatus`, `GetCurrentPosition`, stream packet consumption and the completion of buffers and packets change only there.
+  The device thread copies from the ring, writes silence when it runs dry and drops the oldest audio past 8 game frames;
+  it never changes voice state. Packet completion callbacks run at the boundary: the frame boundary hands them to the `dsound` host thread and waits
+  until they finished. If the title calls `DirectSoundDoWork` in the session, they run there instead, as on the console. The host thread's
+  250 ms fallback does not run in a session. Outside a session nothing changes (`src/audio_session_runtime.inl`, `src/netplay/audio_frames.h`).
+  What it costs: the sound is up to a few frames late (the ring buffers 1 to 8 game frames of 16.7 ms) and may crackle when the device
+  runs dry or the frame time varies. Not measured yet.
 - **Frame pacing.** `native_frames.cpp` and `frame_rate.cpp` decide the number of native updates per Swap from the host clock only above 60 Hz.
   A session never gets there (`Target()` is 60, so each Swap runs one update and the clock is reset), so they stay as they are.
   The sleep in `linux_main.cpp` only paces presentation.
@@ -85,9 +95,16 @@ Still open, from the same runs and from reading the code:
   pause lock, the audio load wait) and adds the R250 index words, `0x5892AC` and `0x6C03D4` to the desync hash and a pause
   probe to `--rng-log`. None of this has been measured yet, so the cause is not confirmed.
 - The addresses `0x50FFE8` and `0x67C650` (R250 index words) and the one-byte width of `0x6C03D4` are not cited in the sources: unverified.
-- DirectSound marks voices complete on the host audio clock, and the game's sound start code draws from the RNG. Not changed.
+- Audio now advances by frames in a session (see above), so the device's timing no longer reaches the game through the mixer.
+  This is untested on a real run: whether it removes the one-frame split of the sound emitter walk (frame 5962 against 5963) is not known.
+  Still open there: it is not known whether the game calls `DirectSoundDoWork` (the code handles both); a callback that
+  waits for the thread ending the frame, or that calls Direct3D (the boundary runs inside `D3DDevice_Swap`, which holds the D3D lock), would deadlock;
+  a title thread other than the one that swaps that calls `DirectSoundDoWork` or the audio functions still meets the voices at a host-timed moment;
+  voice state set by guest calls (`Play`, `Stop`, `SetCurrentPosition`) follows the guest, which is only as deterministic as the guest's threads.
+  The game's sound start code still draws from the RNG.
 - Other host clocks the game may reach are not covered; only the sources listed under the clocks fix follow the frame count.
-  Photo mode (`photo_mode.cpp`) and the silent audio output (`audio_silent_output.h`) still read the host clock and were not audited for effects on guest state.
+  Photo mode (`photo_mode.cpp`) still reads the host clock and was not audited for effects on guest state.
+  The silent audio output (`audio_silent_output.h`) paces on the host clock but in a session only reads the ring, so it cannot reach voice state.
 - Guest threads still run in parallel, and hashes are taken while they run. Not changed.
 - An online session has no rollback, no reconnect and no resynchronisation: after a desync both sides keep playing their own state.
 - The input delay is fixed for the session, and the frame-advantage sleep is a simple average that has not been tuned.
