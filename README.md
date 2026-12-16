@@ -68,7 +68,7 @@ OpenShao migrates recognized data and saves from earlier releases to the current
 - Easy, Normal, Hard and Monk difficulties, optional cinematic bars, plus ten pages of save slots.
 - Separate text and voice languages, with an optional Brazilian Portuguese fan translation and dub as a language pack mod.
 - A launcher in English, French, German, Spanish, Italian and Brazilian Portuguese, with [mods](https://github.com/OAleex/OpenShao-Mods), automatic updates and optional Discord Rich Presence.
-- Online play from the launcher (an early test): a private room code for a friend, or Quick play against a random opponent (not yet tested with other players). Mods are turned off online. Online play connects to a re-psn server, by default play.undecuple.com:36100, which sees your network address and player name; the server can be changed on the Online page. See [docs/NETPLAY.md](docs/NETPLAY.md).
+- Online play from the launcher (an early test): a private room code for a friend, or Quick play against a random opponent (not yet tested with other players). Mods are turned off online. Online play connects to a re-psn server, by default play.undecuple.com:36100, which sees your network address and player name; the server can be changed on the Online page. How to play: [docs/PLAYING-ONLINE.md](docs/PLAYING-ONLINE.md).
 
 Dialogue restoration, cinematic bars and **Enhanced Camera** are in **Enhancements** in the main menu and directly below **Konfigure Recompilation** in the Select pause menu.
 Easy, Normal, Hard and Monk are always available when choosing a new campaign or Survival difficulty.

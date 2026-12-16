@@ -1,0 +1,121 @@
+# Playing online
+
+OnlineShao lets two players play Shaolin Monks together over the internet, each on their own PC with their own controller.
+Online play is an **early test**: read [What it does not do yet](#what-it-does-not-do-yet) before you start.
+
+## What it does
+
+- **Two players, one game.** Both PCs run the same game in lockstep: every frame uses both players' input, so both screens
+  show the same match. The host is player 1 and the other player is player 2. Each plays with the controller in their own
+  controller port 1.
+- **Matchmaking in the launcher.** The Online page finds an opponent through a [re-psn](https://github.com/undecuple/re-psn)
+  server, then starts the game for both players at the same moment:
+  - **Quick play:** a random opponent.
+  - **Play with a friend:** a private room with an 8-symbol code.
+- **Only matching installs meet.** The server matches you only with players who have the same OnlineShao build, the same
+  settings and the same game files.
+- **Direct when it can be.** The two PCs connect to each other directly when their networks allow it. If they cannot, and the
+  server offers a relay, the game data goes through the server instead.
+- **Input delay.** Your controller input takes effect a couple of frames later on both screens, so a slow packet does not
+  stop the game. Auto picks the delay from your ping to the server; you can also set 1 to 8 frames yourself.
+- **Desync check.** The two games compare a checksum of the game state every second. If they ever differ, the log says so.
+
+## How to play
+
+1. Start OnlineShao. If you have not set up the game yet, do that on the **Play** page first.
+2. Open the **Online** page.
+3. Leave **Server** as it is (`play.undecuple.com:36100`), unless you and the other player agreed on another re-psn server.
+   Both players must use the same server.
+4. Leave **Input delay** on **Auto**. Choose a number only if the game stutters (raise it) or feels slow to respond (lower it).
+5. Then either:
+   - **Quick play:** press it and wait. The launcher joins the first open room of a compatible player, or opens one and waits
+     for somebody to join. **Cancel** stops the search.
+   - **Play with a friend:**
+     - One player presses **Host a private room**. The launcher shows a code such as `NH34 PA73`. Send it to your friend
+       (Copy puts it on the clipboard).
+     - The friend types the code into **Code** and presses **Join with a code**. Upper or lower case and the space do not matter.
+6. When the other player arrives, both launchers show "Opponent found. Starting the game..." and both games start.
+7. In the game, go to **Versus** mode as two players would on one console: player 1 moves through the menus, and both
+   players choose their fighters.
+
+The game ends for both players when either one quits.
+
+### The status line
+
+At the bottom of the Online page:
+
+- **Connected / Not connected:** whether the launcher reached the server.
+- **Ping:** your round trip to the server.
+- **Relay available / No relay:** whether the server can carry your game if a direct connection fails.
+
+The direct or relay choice itself is made when the game starts.
+
+## What it does not do yet
+
+- **Early test.** Two copies on one PC, two PCs on one home network, and two PCs through the relay have stayed in sync in
+  tests. Play between players far apart has not been tested much. Quick play has not yet been tested with other players.
+- **Versus only.** The campaign and the other modes are not tested online.
+- **No mods online.** Mods are turned off for online play, for that session only. They are not removed, and they are back
+  the next time you play offline. The Online page says so when you have mods installed.
+- **No joining a game in progress, and no reconnect.** A match starts from the beginning for both players. If the connection
+  is lost for 10 seconds, the session ends.
+- **No rollback.** When the other player's input is late, the game waits for it instead of guessing. On a poor connection this
+  shows as short stops; a higher input delay helps.
+- **No spectators**, no more than two players, and no friends list. Use a room code to play with someone you know.
+- **Nothing online in the game itself.** The game shows no ping or connection status, and there is no shortcut into Versus:
+  you go through the intro and the menus as usual.
+- **Same build, same settings.** If you changed a setting, the other player must change it too, or the server will not match
+  you. The message is "The other player has a different version, settings or mods."
+- **The relay is up to the server.** The default server has no relay right now, so two players whose networks block a direct
+  connection cannot play there yet.
+
+## Privacy
+
+Online play connects to the re-psn server shown in **Server** (by default `play.undecuple.com:36100`). That server sees your
+network address and a player name made of random digits, and so does the other player's PC when you connect directly. The
+server also lists open rooms, with a checksum of the build and settings, but no personal data. You can use any other re-psn
+server by changing the Server field.
+
+## If something goes wrong
+
+| Message | What to do |
+|---|---|
+| The server cannot be reached. | Check the Server field and your internet connection. |
+| No room has that code. | Check the code with your friend. The host must still be waiting. |
+| A room code has 8 letters and digits. | Type all 8 symbols of the code. |
+| Too many wrong codes. | Wait a minute, then try again. |
+| That room is gone or full. | The host cancelled, or somebody else joined first. Ask for a new code. |
+| The other player has a different version, settings or mods. | Use the same OnlineShao release and the same settings. |
+| Nobody joined in time. | Try again, or use a room code with a friend. |
+| The relay is unavailable, and this connection needs it. | Your networks block a direct connection. Try a server with a relay. |
+
+### Reporting a problem
+
+When a session ends, the log has one line like this:
+
+```text
+netplay: online session finished: 7128 frames played, 0 waits over 250 ms, 118 hash comparisons, first desync: none
+```
+
+- **"first desync: none"** means the two games agreed at every check.
+- **A frame number there** means the games drifted apart. Please report it as an issue, with:
+  - this line from both players;
+  - what you were doing;
+  - whether you were on one network or over the internet.
+
+## For advanced users
+
+The launcher is the easy way. The same sessions can be started from the command line:
+
+```text
+OpenShao --netplay-server play.undecuple.com:36100 --netplay-host 0   # creates a room and logs its number
+OpenShao --netplay-server play.undecuple.com:36100 --netplay-room ROOM
+OpenShao --netplay-host 7000                                          # direct, no server: player 1
+OpenShao --netplay-join 192.168.1.20:7000                             # direct, no server: player 2
+```
+
+Add `--netplay-relay` to always use the server's relay, and `--netplay-delay N` to fix the input delay. Direct play
+without a server needs the host to open the UDP port (7000 here) in their firewall, and on their router for play over the
+internet.
+
+How lockstep, the desync check and the deterministic scheduler work is in [NETPLAY.md](NETPLAY.md).
