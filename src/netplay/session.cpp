@@ -40,6 +40,7 @@ struct State {
     uint32_t frame = 0;  // boundaries passed; the published sample has this index
     unsigned hash_every = 0;
     uint32_t seed = 0;
+    uint64_t host_random = 0;
     uint64_t snapshots = 0;
 };
 std::atomic<input::Pad (*)(int)> g_live{nullptr};
@@ -184,6 +185,16 @@ bool Requested() { auto& s = S(); std::lock_guard guard(s.lock); return s.mode !
 bool Active() { auto& s = S(); std::lock_guard guard(s.lock); return s.started && !s.finished; }
 bool Replaying() { auto& s = S(); std::lock_guard guard(s.lock); return s.mode == Mode::Replay && s.started; }
 uint32_t Seed() { auto& s = S(); std::lock_guard guard(s.lock); return s.seed; }
+uint32_t HostRandom() {
+    auto& s = S();
+    std::lock_guard guard(s.lock);
+    if (!s.host_random) s.host_random = 0x9E3779B97F4A7C15ull ^ s.seed;
+    // xorshift64
+    s.host_random ^= s.host_random << 13;
+    s.host_random ^= s.host_random >> 7;
+    s.host_random ^= s.host_random << 17;
+    return uint32_t(s.host_random >> 32);
+}
 
 bool Start(const fs::path& save_directory, std::string& error) {
     auto& s = S();

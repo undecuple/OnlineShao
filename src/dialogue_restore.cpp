@@ -6,6 +6,7 @@
 #include "campaign_finishers.h"
 #include "ed_nexus.h"
 #include "launcher.h"
+#include "netplay/session.h"
 #include "kernel/kernel.h"
 #include "core/log.h"
 #include <algorithm>
@@ -20,6 +21,12 @@ void ResetDialogueState();  // Room-load cleanup, also run after a death/retry.
 namespace {
 constexpr uint32_t VoiceHandle = 0x6C03DC, CharacterBank = 0x6C03D8, SoundManager = 0x653BC0;
 constexpr uint32_t VoiceRequest = 0x653C68, CurrentRoom = 0x505970;
+// Restored lines start on wall-clock silence gaps, so in a recording or replay they must not
+// consume the game's RNG (0x15A430): they draw from the session's host RNG instead.
+uint32_t GuestRandom(X86Context& ctx) {
+    namespace session = openshao::netplay::session;
+    return session::Requested() ? session::HostRandom() : kernel::CallGuest(ctx, 0x15A430, {0});
+}
 // Retail bug: fatality music (16C9E from 0x3EAF0/0x82FC0) asks for silence while a 0x4E69E0 stinger (0.5 s) is buffered, so cinematic fatalities had none.
 struct FatalityMusicCall { uint32_t caller, music; };
 constexpr std::array<FatalityMusicCall, 2> FatalityMusicCalls{{{0x3EC4A, 0x3637C236}, {0x83080, 0x2CB765E}}};
@@ -395,7 +402,7 @@ uint32_t FindBankGroup(uint32_t bank, uint32_t sound) {
 uint32_t ChoiceIndex(X86Context& ctx, VariationCursor& cursor, uint32_t count) {
     if (!cursor.seeded) {
         const auto saved = ctx;
-        cursor.next = kernel::CallGuest(ctx, 0x15A430, {0});
+        cursor.next = GuestRandom(ctx);
         ctx = saved;
         cursor.seeded = true;
     }
@@ -428,7 +435,7 @@ uint32_t ChooseGroupSound(X86Context& ctx, uint32_t sound, VariationCursor& curs
         if (kernel::R32(group) == sound) {
             if (!cursor.seeded) {
                 const auto saved = ctx;
-                cursor.next = kernel::CallGuest(ctx, 0x15A430, {0});
+                cursor.next = GuestRandom(ctx);
                 ctx = saved;
                 cursor.seeded = true;
             }
@@ -493,7 +500,7 @@ ContextChoice SelectContextSound(X86Context& ctx, uint32_t sound, uint32_t actor
         if (count == native_slots) return {};
         if (!selection.cursor.seeded) {
             const auto saved = ctx;
-            selection.cursor.next = kernel::CallGuest(ctx, 0x15A430, {0});
+            selection.cursor.next = GuestRandom(ctx);
             ctx = saved;
             selection.cursor.seeded = true;
         }
@@ -536,7 +543,7 @@ bool QueueFollowup(uint32_t bit, uint32_t sound, uint32_t actor) {
 void QueueBarakaSpokenFollowup(X86Context& ctx, uint32_t actor) {
     // Solo never requests the Ko-op 08_1 cue: allow one alternate 08 take after phase 3.
     const auto saved = ctx;
-    const uint32_t first = kernel::CallGuest(ctx, 0x15A430, {0}) %
+    const uint32_t first = GuestRandom(ctx) %
         std::size(openshao::dialogue::BarakaSpokenAfter);
     ctx = saved;
     for (uint32_t n = 0; n < std::size(openshao::dialogue::BarakaSpokenAfter); ++n) {
@@ -852,7 +859,7 @@ void UpdateSupplementalVoices(X86Context& ctx, double elapsed) {
         const auto hero = kernel::G<int16_t>(Players + ActorFlag);
         const auto saved = ctx;
         const uint32_t variation = hero <= 1 && hero >= 0
-            ? kernel::CallGuest(ctx, 0x15A430, {0}) % 2 : 0;
+            ? GuestRandom(ctx) % 2 : 0;
         ctx = saved;
         sound = hero == 0 ? (variation ? 0x96DE55A2u : 0xD17E2F72u)
               : hero == 1 ? (variation ? 0x172550E4u : 0x50852A34u) : 0;
@@ -1388,7 +1395,7 @@ X86_FUNC(sub_001A18F0) {
     if (kitana_laugh && !kitana_seeded) {
         // Only two laugh events here: vary the first so SHORT stays reachable.
         const auto saved = ctx;
-        kitana_variation = kernel::CallGuest(ctx, 0x15A430, {0}) % KitanaLaughs.size();
+        kitana_variation = GuestRandom(ctx) % KitanaLaughs.size();
         ctx = saved;
         kitana_seeded = true;
     }
@@ -1505,7 +1512,7 @@ X86_FUNC(sub_001A18F0) {
             if (!kernel::R32(mode + 0x88))
                 QueueBarakaSpokenFollowup(ctx, player);
             const auto saved = ctx;
-            const uint32_t offset = kernel::CallGuest(ctx, 0x15A430, {0}) %
+            const uint32_t offset = GuestRandom(ctx) %
                 std::size(openshao::dialogue::BarakaLateReactions);
             ctx = saved;
             for (uint32_t j = 0; j < std::size(openshao::dialogue::BarakaLateReactions); ++j) {
@@ -1763,7 +1770,7 @@ X86_FUNC(sub_000111EF) {
         auto& choice = caption_choices[i];
         if (!choice.seeded) {
             const auto saved = ctx;
-            choice.next = kernel::CallGuest(ctx, 0x15A430, {0}) % 2;
+            choice.next = GuestRandom(ctx) % 2;
             ctx = saved;
             choice.seeded = true;
         }

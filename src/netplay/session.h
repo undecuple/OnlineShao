@@ -22,6 +22,8 @@ bool Active();
 bool Replaying();
 // The boot RNG seed of the running session, stored in the recording.
 uint32_t Seed();
+// Random numbers for host features that would otherwise draw from the guest RNG, seeded by the session.
+uint32_t HostRandom();
 // Opens the files and publishes frame 0. Called once the save folder is known, before boot.
 bool Start(const std::filesystem::path& save_directory, std::string& error);
 // The game-facing poll: the frame's sample while a session runs, otherwise the live device.

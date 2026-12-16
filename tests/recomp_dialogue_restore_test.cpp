@@ -52,6 +52,7 @@ namespace openshao::launcher { const Settings& Current() { return settings; } }
 namespace openshao::ed_nexus { bool GameplayPaused() { return paused; } }
 namespace openshao::survival {void VoicePlayed(uint32_t,uint32_t){} void UpdateVoice(X86Context&){} bool FilterLevelMessage(uint32_t){return false;} bool DeferMusic(uint32_t){return defer_survival_music;} void TriggerActivated(X86Context&,uint32_t,bool){} }
 namespace openshao::campaign_finishers {void Update(X86Context&){}}
+namespace openshao::netplay::session { bool Requested() { return false; } uint32_t HostRandom() { return 0; } }
 namespace kernel {
 uint8_t* g_base = memory.data();
 uint32_t CallGuest(X86Context& ctx, uint32_t fn, const uint32_t* args, size_t count) {
