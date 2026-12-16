@@ -45,7 +45,7 @@ struct State {
     uint32_t frame = 0;  // boundaries passed; the published sample has this index
     unsigned hash_every = 0;
     uint32_t seed = 0;
-    uint64_t host_random = 0;
+    std::map<uint32_t, uint64_t> host_draws;  // HostRandom draws so far, per call site
     uint64_t snapshots = 0;
 };
 std::atomic<input::Pad (*)(int)> g_live{nullptr};
@@ -220,15 +220,17 @@ void LogRandomDraw(uint32_t caller, uint32_t thread) {
     std::lock_guard guard(s.lock);
     if (s.rng_log) std::fprintf(s.rng_log, "%u %08X %X\n", s.frame, caller, thread);
 }
-uint32_t HostRandom() {
+uint32_t HostRandom(uint32_t site) {
     auto& s = S();
     std::lock_guard guard(s.lock);
-    if (!s.host_random) s.host_random = 0x9E3779B97F4A7C15ull ^ s.seed;
-    // xorshift64
-    s.host_random ^= s.host_random << 13;
-    s.host_random ^= s.host_random >> 7;
-    s.host_random ^= s.host_random << 17;
-    return uint32_t(s.host_random >> 32);
+    // splitmix64 finaliser over (seed, site, the site's draw count).
+    const auto mix = [](uint64_t x) {
+        x += 0x9E3779B97F4A7C15ull;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+        return x ^ (x >> 31);
+    };
+    return uint32_t(mix(mix(mix(s.seed) ^ site) ^ s.host_draws[site]++) >> 32);
 }
 
 bool Start(const fs::path& save_directory, std::string& error) {

@@ -24,8 +24,9 @@ bool Active();
 bool Replaying();
 // The boot RNG seed of the running session, stored in the recording.
 uint32_t Seed();
-// Random numbers for host features that would otherwise draw from the guest RNG, seeded by the session.
-uint32_t HostRandom();
+// Random numbers for host features that would otherwise draw from the guest RNG: a hash of the session
+// seed, the call-site id and that site's draw count, so sites do not share a stream.
+uint32_t HostRandom(uint32_t site);
 // Logs one draw from the game's RNG when --rng-log is set.
 bool LoggingRandom();
 void LogRandomDraw(uint32_t caller, uint32_t thread);
