@@ -52,6 +52,9 @@ std::atomic<input::Pad (*)(int)> g_live{nullptr};
 // Lets ordinary play read the live devices without taking the session lock.
 std::atomic<bool> g_requested{false};
 std::atomic<bool> g_rng_log{false};
+// started && !finished, and the session's seed: read per frame by the hooks, so not behind the lock.
+std::atomic<bool> g_active{false};
+std::atomic<uint32_t> g_seed{0};
 input::Pad Neutral(int) { return {}; }
 input::Pad (*Live())(int) { const auto fn = g_live.load(); return fn ? fn : Neutral; }
 // Never destroyed: guest threads may still poll while the process exits.
@@ -141,12 +144,13 @@ uint32_t ImageEnd() {
     const uint32_t base = kernel::R32(0x10104), size = kernel::R32(0x1010C);
     return base == 0x10000 && size < 0x7FF00000u ? base + size : base;
 }
-void WriteSnapshot(State& s) {
+// Hashes all guest memory; callers do not hold the session lock.
+std::string SnapshotLine(uint32_t frame) {
     MemoryView view{[](uint32_t page) -> const uint8_t* {
                         return mem::IsCommitted(page) ? kernel::g_base + page : nullptr;
                     }, 0x10000, ImageEnd()};
     const auto blocks = HashBlocks(view);
-    std::string line = "{\"frame\":" + std::to_string(s.frame) + ",\"total\":\"" + Hex64(Combine(blocks)) + "\",\"blocks\":[";
+    std::string line = "{\"frame\":" + std::to_string(frame) + ",\"total\":\"" + Hex64(Combine(blocks)) + "\",\"blocks\":[";
     line.reserve(blocks.size() * 40 + 64);
     for (size_t i = 0; i < blocks.size(); ++i) {
         char entry[64];
@@ -155,6 +159,9 @@ void WriteSnapshot(State& s) {
         line += entry;
     }
     line += "]}\n";
+    return line;
+}
+void WriteSnapshot(State& s, const std::string& line) {
     std::fwrite(line.data(), 1, line.size(), s.report);
     std::fflush(s.report);
     ++s.snapshots;
@@ -169,6 +176,7 @@ std::FILE* OpenWrite(const fs::path& path) {
 void FinishLocked(State& s) {
     if (s.finished || !s.started) return;
     s.finished = true;
+    g_active.store(false);
     std::string error;
     if (s.mode == Mode::Record && !s.writer.Finish(error)) LOGE("netplay: %s", error.c_str());
     if (s.rng_log) {
@@ -199,10 +207,10 @@ void Configure(const Settings& settings) {
     g_requested.store(s.mode != Mode::Off);
 }
 void SetLiveSource(input::Pad (*live)(int)) { g_live.store(live); }
-bool Requested() { auto& s = S(); std::lock_guard guard(s.lock); return s.mode != Mode::Off; }
-bool Active() { auto& s = S(); std::lock_guard guard(s.lock); return s.started && !s.finished; }
+bool Requested() { return g_requested.load(); }
+bool Active() { return g_active.load(); }
 bool Replaying() { auto& s = S(); std::lock_guard guard(s.lock); return s.mode == Mode::Replay && s.started; }
-uint32_t Seed() { auto& s = S(); std::lock_guard guard(s.lock); return s.seed; }
+uint32_t Seed() { return g_seed.load(); }
 bool LoggingRandom() { return g_rng_log.load(std::memory_order_relaxed); }
 void LogRandomDraw(uint32_t caller, uint32_t thread) {
     auto& s = S();
@@ -272,6 +280,8 @@ bool Start(const fs::path& save_directory, std::string& error) {
     }
     s.inputs.Publish(0, first);
     s.started = true;
+    g_seed.store(s.seed);
+    g_active.store(true);
     std::atexit([] { Finish(); });
     LOGR("netplay: %s started (hash every %u frames, seed %u)", s.mode == Mode::Record ? "recording" : "replay", s.hash_every, s.seed);
     return true;
@@ -293,11 +303,18 @@ void FrameBoundary() {
     bool exit = false;
     uint32_t frame = 0;
     {
-        std::lock_guard guard(s.lock);
+        std::unique_lock guard(s.lock);
         if (!s.started || s.finished) return;
         frame = ++s.frame;
         if (s.rng_log) std::fflush(s.rng_log);
-        if (s.report && s.hash_every && s.frame % s.hash_every == 0) WriteSnapshot(s);
+        if (s.report && s.hash_every && frame % s.hash_every == 0) {
+            // Hash without the lock, so pollers and hooks are not stalled; the report may close meanwhile.
+            guard.unlock();
+            const auto line = SnapshotLine(frame);
+            guard.lock();
+            if (s.finished) return;
+            if (s.report) WriteSnapshot(s, line);
+        }
         FrameSample next{};
         if (s.mode == Mode::Record && s.scripted && s.script.end && s.frame >= s.script.end) {
             // The script's end line: the recording holds frames 0 to end-1, as a replay of it will.
