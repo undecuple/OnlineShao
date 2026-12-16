@@ -132,6 +132,7 @@ int Configure() {
         else if (arg == L"--hash-out" && i + 1 < argc) options.hash_out = argv[++i];
         else if (arg == L"--hash-every" && i + 1 < argc) options.hash_every = unsigned(number(argv[++i], 36000));
         else if (arg == L"--rng-log" && i + 1 < argc) options.rng_log = argv[++i];
+        else if (arg == L"--input-script" && i + 1 < argc) options.input_script = argv[++i];
         else if (arg == L"--seed" && i + 1 < argc) options.seed = uint32_t(number(argv[++i], UINT32_MAX));
         else if (arg == L"--timeout" && i + 1 < argc) {
             const wchar_t* value = argv[++i];
@@ -151,7 +152,7 @@ int Configure() {
     if ((options.hash_every || !options.hash_out.empty()) && options.record.empty() && options.replay.empty()) invalid = true;
     if (!options.record.empty() && (options.hash_every != 0) != !options.hash_out.empty()) invalid = true;
     if (!options.replay.empty() && options.hash_out.empty() && options.hash_every) invalid = true;
-    if (options.seed && options.record.empty()) invalid = true;
+    if ((options.seed || !options.input_script.empty()) && options.record.empty()) invalid = true;
     if (!options.rng_log.empty() && options.record.empty() && options.replay.empty()) invalid = true;
     if ((!options.record.empty() || !options.replay.empty()) && (options.host_test || options.setup || options.configure_only ||
         options.validate_disc || options.validate_language_pack || options.resume_main_menu || options.virtual_gamepads)) invalid = true;
@@ -171,7 +172,7 @@ int Configure() {
            options.validate_disc || options.validate_language_pack)invalid=true;
     }
     if (invalid) {
-        std::fprintf(stderr, "Usage: OpenShao [--configure | --no-launcher | --setup] [--disc game.iso | --game folder] [--register-disc game.iso | --validate-disc game.iso] [--validate-language-pack] [--language-pack folder] [--paths] [--data-dir folder] [--save-dir folder | --portable-saves] [--record file.smrec [--seed number] | --replay file.smrec] [--hash-every frames --hash-out report.jsonl] [--rng-log draws.txt]\n");
+        std::fprintf(stderr, "Usage: OpenShao [--configure | --no-launcher | --setup] [--disc game.iso | --game folder] [--register-disc game.iso | --validate-disc game.iso] [--validate-language-pack] [--language-pack folder] [--paths] [--data-dir folder] [--save-dir folder | --portable-saves] [--record file.smrec [--seed number] [--input-script file] | --replay file.smrec] [--hash-every frames --hash-out report.jsonl] [--rng-log draws.txt]\n");
         return 2;
     }
 #ifdef _WIN32
@@ -215,7 +216,7 @@ int Configure() {
         return 1;
     }
     options.data_dir = paths::Root();
-    netplay::session::Configure({options.record, options.replay, options.hash_out, options.hash_every, options.seed, options.rng_log});
+    netplay::session::Configure({options.record, options.replay, options.hash_out, options.hash_every, options.seed, options.rng_log, options.input_script});
     return 0;
 }
 

@@ -1,0 +1,84 @@
+#include "netplay/input_script.h"
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <sstream>
+#include <string_view>
+
+namespace openshao::netplay {
+namespace {
+bool Number(std::string_view text, long long low, long long high, long long& value) {
+    const auto* end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value);
+    return result.ec == std::errc{} && result.ptr == end && value >= low && value <= high;
+}
+bool Control(std::string_view name, PadSample& pad) {
+    constexpr std::array<std::string_view, 8> digital{"up", "down", "left", "right", "start", "back", "lthumb", "rthumb"};
+    constexpr std::array<std::string_view, 8> analog{"a", "b", "x", "y", "black", "white", "lt", "rt"};
+    for (unsigned i = 0; i < 8; ++i)
+        if (name == digital[i]) { pad.buttons |= uint16_t(1u << i); return true; }
+    for (unsigned i = 0; i < 8; ++i)
+        if (name == analog[i]) { pad.analog[i] = 255; return true; }
+    long long value = 0;
+    if (name.size() < 4 || name[2] != '=' || !Number(name.substr(3), -32768, 32767, value)) return false;
+    const auto axis = name.substr(0, 2);
+    int16_t* target = axis == "lx" ? &pad.lx : axis == "ly" ? &pad.ly : axis == "rx" ? &pad.rx : axis == "ry" ? &pad.ry : nullptr;
+    if (!target) return false;
+    *target = int16_t(value);
+    return true;
+}
+}  // namespace
+
+FrameSample InputScript::At(uint32_t frame) const {
+    FrameSample sample{};
+    sample[0].connected = sample[1].connected = 1;
+    for (const auto& range : ranges) {
+        if (frame < range.first || frame > range.last) continue;
+        auto& pad = sample[range.port];
+        pad.buttons |= range.pad.buttons;
+        for (unsigned i = 0; i < 8; ++i) pad.analog[i] = std::max(pad.analog[i], range.pad.analog[i]);
+        if (range.pad.lx) pad.lx = range.pad.lx;
+        if (range.pad.ly) pad.ly = range.pad.ly;
+        if (range.pad.rx) pad.rx = range.pad.rx;
+        if (range.pad.ry) pad.ry = range.pad.ry;
+    }
+    return sample;
+}
+
+bool ParseInputScript(std::istream& in, InputScript& script, std::string& error) {
+    script = {};
+    unsigned number = 0;
+    for (std::string line; std::getline(in, line);) {
+        ++number;
+        if (const auto hash = line.find('#'); hash != std::string::npos) line.resize(hash);
+        std::istringstream words(line);
+        std::string frames, second, controls, extra;
+        if (!(words >> frames)) continue;
+        const auto fail = [&] { error = "input script line " + std::to_string(number) + " is not valid"; return false; };
+        if (!(words >> second)) return fail();
+        words >> controls;
+        const std::string_view text = frames;
+        const auto dash = text.find('-');
+        long long first = 0, last = 0;
+        if (!Number(text.substr(0, dash), 0, UINT32_MAX, first)) return fail();
+        if (dash == std::string_view::npos) last = first;
+        else if (!Number(text.substr(dash + 1), first, UINT32_MAX, last)) return fail();
+        if (second == "end") {
+            if (dash != std::string_view::npos || !controls.empty() || first == 0) return fail();
+            script.end = uint32_t(first);
+            continue;
+        }
+        long long port = 0;
+        if (!Number(second, 0, 1, port) || controls.empty() || (words >> extra)) return fail();
+        ScriptRange range{uint32_t(first), uint32_t(last), unsigned(port), {}};
+        std::string_view rest = controls;
+        while (!rest.empty()) {
+            const auto plus = rest.find('+');
+            if (!Control(rest.substr(0, plus), range.pad)) return fail();
+            rest = plus == std::string_view::npos ? std::string_view{} : rest.substr(plus + 1);
+        }
+        script.ranges.push_back(range);
+    }
+    return true;
+}
+}  // namespace openshao::netplay

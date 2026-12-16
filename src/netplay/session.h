@@ -12,6 +12,7 @@ struct Settings {
     unsigned hash_every = 0;  // 0 keeps the recording's cadence during replay
     uint32_t seed = 0;        // boot RNG seed of a recording; a replay takes the recording's
     std::filesystem::path rng_log;  // one line per game RNG draw: frame, caller, guest thread
+    std::filesystem::path input_script;  // a recording takes its input from this script, not the devices
 };
 // Exit code when the replay conditions or the recording do not match.
 inline constexpr int kMismatch = 60;

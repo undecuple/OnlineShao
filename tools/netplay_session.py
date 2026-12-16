@@ -2,6 +2,7 @@
 
   seed    copy the data folder and the save folder into a frozen starting point
   record  play visibly from a fresh copy of the seed, writing session.smrec
+          (with --input-script, record a scripted run hidden instead)
   replay  run hidden replays, each from its own fresh copy of the seed
   compare compare the record report and every replay report
 
@@ -92,7 +93,14 @@ def cmd_record(args):
     command = [str(exe), "--no-launcher", "--data-dir", str(data), "--save-dir", str(saves),
                "--record", str(out / "session.smrec"), "--hash-every", str(args.hash_every),
                "--hash-out", str(out / "record.jsonl")]
-    print("Recording. Play, then close the game window to finish.")
+    if args.seed_value:
+        command += ["--seed", str(args.seed_value)]
+    if args.input_script:
+        # Hidden and muted; the script's end line or the timeout finishes the recording.
+        command += ["--input-script", str(args.input_script.resolve()), "--background", "--timeout", str(args.timeout)]
+        print("Recording the input script.")
+    else:
+        print("Recording. Play, then close the game window to finish.")
     code = subprocess.call(command)
     print(f"Game exited with {code}.")
     try:
@@ -153,6 +161,9 @@ def main():
     p.add_argument("--seed", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--hash-every", type=int, default=60)
+    p.add_argument("--rng-seed", dest="seed_value", type=int, default=0, help="boot RNG seed stored in the recording")
+    p.add_argument("--input-script", type=Path, help="record this input script instead of live play")
+    p.add_argument("--timeout", type=int, default=600, help="seconds a scripted recording may run (up to 600)")
     p.set_defaults(fn=cmd_record)
     p = sub.add_parser("replay")
     p.add_argument("--seed", type=Path, required=True)

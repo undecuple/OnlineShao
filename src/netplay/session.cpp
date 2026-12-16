@@ -4,6 +4,7 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "mods/json.h"
 #include "mods/sha256.h"
 #include "netplay/frame_input.h"
+#include "netplay/input_script.h"
 #include "netplay/recording.h"
 #include "netplay/state_hash.h"
 #include "netplay/title_hooks.h"
@@ -36,6 +38,8 @@ struct State {
     RecordingWriter writer;
     RecordingReader reader;
     FrameInputs inputs;
+    InputScript script;
+    bool scripted = false;
     std::FILE* report = nullptr;
     std::FILE* rng_log = nullptr;
     uint32_t frame = 0;  // boundaries passed; the published sample has this index
@@ -222,6 +226,12 @@ bool Start(const fs::path& save_directory, std::string& error) {
     if (s.mode == Mode::Off || s.started) return true;
     const auto conditions = Conditions(save_directory);
     if (s.mode == Mode::Record) {
+        if (!s.settings.input_script.empty()) {
+            std::ifstream in(s.settings.input_script);
+            if (!in) { error = "cannot read the input script"; return false; }
+            if (!ParseInputScript(in, s.script, error)) return false;
+            s.scripted = true;
+        }
         s.hash_every = s.settings.hash_every;
         s.seed = s.settings.seed;
         if (!s.writer.Open(s.settings.record, MetadataJson(conditions, s.hash_every, s.seed), error)) return false;
@@ -255,7 +265,7 @@ bool Start(const fs::path& save_directory, std::string& error) {
     }
     FrameSample first{};
     if (s.mode == Mode::Record) {
-        first = LiveSample(Live());
+        first = s.scripted ? s.script.At(0) : LiveSample(Live());
         if (!s.writer.Append(first)) { error = "cannot write the first frame"; return false; }
     } else {
         s.reader.Frame(0, first);
@@ -289,8 +299,12 @@ void FrameBoundary() {
         if (s.rng_log) std::fflush(s.rng_log);
         if (s.report && s.hash_every && s.frame % s.hash_every == 0) WriteSnapshot(s);
         FrameSample next{};
-        if (s.mode == Mode::Record) {
-            next = LiveSample(Live());
+        if (s.mode == Mode::Record && s.scripted && s.script.end && s.frame >= s.script.end) {
+            // The script's end line: the recording holds frames 0 to end-1, as a replay of it will.
+            s.exit_requested = exit = true;
+            FinishLocked(s);
+        } else if (s.mode == Mode::Record) {
+            next = s.scripted ? s.script.At(s.frame) : LiveSample(Live());
             if (!s.writer.Append(next)) LOGE("netplay: cannot write frame %u", s.frame);
             s.inputs.Publish(s.frame, next);
         } else if (s.frame < s.reader.Frames()) {

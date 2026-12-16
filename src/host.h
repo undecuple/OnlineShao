@@ -32,7 +32,7 @@ struct Options {
     std::filesystem::path data_dir;
     std::filesystem::path language_pack;
     std::filesystem::path launcher_test; // hidden: runs the launcher without a window for automated checks
-    std::filesystem::path record, replay, hash_out, rng_log; // netplay determinism sessions
+    std::filesystem::path record, replay, hash_out, rng_log, input_script; // netplay determinism sessions
     unsigned hash_every = 0;
     uint32_t seed = 0;
 };
