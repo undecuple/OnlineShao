@@ -117,9 +117,12 @@ std::map<std::string, std::string> Conditions(const fs::path& save_directory) {
         {"mods_fingerprint", FolderFingerprint(paths::Mods())},
     };
 }
+// Recording format 2 adds the session fixes a replay must run under; format 1 had none of them.
+constexpr int kFormat = 2;
+constexpr const char* kRules = "ports2,native60,swapblank,cookie,seedclock,hostrandom";
 std::string MetadataJson(const std::map<std::string, std::string>& conditions, unsigned hash_every, uint32_t seed) {
-    std::string json = "{\"format\":1,\"hash_every\":" + std::to_string(hash_every) + ",\"seed\":" + std::to_string(seed) +
-        ",\"conditions\":{";
+    std::string json = "{\"format\":" + std::to_string(kFormat) + ",\"rules\":\"" + kRules + "\",\"hash_every\":" +
+        std::to_string(hash_every) + ",\"seed\":" + std::to_string(seed) + ",\"conditions\":{";
     bool first = true;
     for (const auto& [key, value] : conditions) {
         json += (first ? "\"" : ",\"") + key + "\":\"" + Escape(value) + "\"";
@@ -256,8 +259,15 @@ bool Start(const fs::path& save_directory, std::string& error) {
         if (!mismatched.empty()) { error = "replay conditions differ from the recording: " + mismatched; return false; }
         if (!s.reader.Frames()) { error = "the recording has no frames"; return false; }
         s.hash_every = s.settings.hash_every ? s.settings.hash_every : unsigned(meta.At("hash_every").Number());
-        // Recordings made before the seed was stored booted from the clock; 0 is the default seed.
-        s.seed = meta.Has("seed") ? uint32_t(meta.At("seed").Number()) : 0;
+        // Format 1 predates the session fixes (clock boot, live port mask, ...): it replays under today's
+        // rules and will most likely diverge. Without a seed it booted from the clock; 0 is used instead.
+        try {
+            const auto format = meta.Has("format") ? meta.At("format").Number() : 1;
+            if (format < kFormat) LOGW("netplay: the recording is format %lld, before the session fixes (%s); expect it to diverge", static_cast<long long>(format), kRules);
+            const auto seed = meta.Has("seed") ? meta.At("seed").Number() : 0;
+            if (seed < 0 || seed > UINT32_MAX) { error = "invalid recording seed"; return false; }
+            s.seed = uint32_t(seed);
+        } catch (...) { error = "invalid recording metadata"; return false; }
     }
     if (!s.settings.hash_out.empty()) {
         s.report = OpenWrite(s.settings.hash_out);
