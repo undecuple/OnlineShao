@@ -133,7 +133,10 @@ int Configure() {
         else if (arg == L"--hash-every" && i + 1 < argc) options.hash_every = unsigned(number(argv[++i], 36000));
         else if (arg == L"--rng-log" && i + 1 < argc) options.rng_log = argv[++i];
         else if (arg == L"--input-script" && i + 1 < argc) options.input_script = argv[++i];
-        else if (arg == L"--seed" && i + 1 < argc) options.seed = uint32_t(number(argv[++i], UINT32_MAX));
+        else if (arg == L"--seed" && i + 1 < argc) {
+            const wchar_t* value = argv[++i];  // 0 is a valid seed (the default); number() refuses it
+            options.seed = std::wcscmp(value, L"0") == 0 ? 0 : uint32_t(number(value, UINT32_MAX));
+        }
         else if (arg == L"--timeout" && i + 1 < argc) {
             const wchar_t* value = argv[++i];
             wchar_t* end = nullptr;

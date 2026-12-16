@@ -56,7 +56,8 @@ X86_FUNC(sub_000EDCE9) {
 
 // GetSystemTime. Its only caller is the boot RNG seed routine 0x15A2E0 (srand, then the R250 table at
 // 0x67C250), so the wall clock picked the game's random sequence. A session reports a fixed time
-// derived from its seed: 1 January 2005 plus the seed in milliseconds, modulo one day.
+// derived from its seed: 1 January 2005 plus the seed in milliseconds (at most 49 days, so every seed
+// gives its own time). Any other caller of GetSystemTime also sees this time in a session.
 X86_EXTERN_FUNC(__imp__sub_000F490E);
 X86_FUNC(sub_000F490E) {
     using namespace openshao::netplay;
@@ -64,8 +65,10 @@ X86_FUNC(sub_000F490E) {
     __imp__sub_000F490E(ctx, base);
     if (!session::Requested()) return;
     const uint32_t seed = session::Seed();
-    // SYSTEMTIME: year, month, day of week (Saturday), day, hour, minute, second, milliseconds.
-    const uint16_t time[8]{2005, 1, 6, 1, uint16_t(seed / 3600000 % 24), uint16_t(seed / 60000 % 60),
+    // SYSTEMTIME: year, month, day of week (1 January 2005 was a Saturday, 6), day, hour, minute, second, milliseconds.
+    const uint32_t days = seed / 86400000;  // 0 to 49: January has 31 days, then February 2005
+    const uint16_t time[8]{2005, uint16_t(days < 31 ? 1 : 2), uint16_t((6 + days) % 7),
+                           uint16_t(days < 31 ? days + 1 : days - 30), uint16_t(seed / 3600000 % 24), uint16_t(seed / 60000 % 60),
                            uint16_t(seed / 1000 % 60), uint16_t(seed % 1000)};
     for (unsigned i = 0; i < 8; ++i) kernel::W16(out + i * 2, time[i]);
     LOGR("netplay: boot RNG seed time fixed by seed %u", seed);

@@ -46,7 +46,7 @@ These changes apply only while `--record` or `--replay` is given:
 - **Security cookie.** The CRT cookie at `0x50C524` mixes the clock and the performance counter and is stored in stack frames.
   It is pinned to a fixed value after `sub_EDCE9` computes it.
 - **Boot RNG seed.** The seed routine `0x15A2E0` seeds the R250 table at `0x67C250` from `GetSystemTime`.
-  In a session `GetSystemTime` returns 1 January 2005 plus the seed in milliseconds, modulo one day.
+  In a session `GetSystemTime` returns 1 January 2005 plus the seed in milliseconds, so every seed gives its own time.
 - **Restored dialogue.** Restored lines start on wall-clock silence gaps and drew their variations from the game's RNG.
   In a session they draw from a host RNG seeded by the session, and the game's sequence is left alone.
 - **Connected ports.** A recording reports ports 0 and 1 connected and ports 2 and 3 empty on every frame, whatever devices are present.
