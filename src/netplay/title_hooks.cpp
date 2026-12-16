@@ -35,3 +35,11 @@ X86_FUNC(sub_00119030) {
     if (!session::Requested() || title::swap_blank) { __imp__sub_00119030(ctx, base); return; }
     ctx.esp += 4;  // stdcall, one argument: the host thread's blank is ignored in a session
 }
+
+// The CRT security cookie (0x50C524) mixes the system time, tick count and performance counter.
+// It lands in guest stack frames, so a session pins it to one value after sub_EDCE9 computes it.
+X86_EXTERN_FUNC(__imp__sub_000EDCE9);
+X86_FUNC(sub_000EDCE9) {
+    __imp__sub_000EDCE9(ctx, base);
+    if (openshao::netplay::session::Requested()) kernel::W32(0x50C524, 0xBB40E64E);
+}
