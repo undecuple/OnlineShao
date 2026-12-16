@@ -330,6 +330,7 @@ void FrameBoundary() {
         FrameSample next{};
         if (s.mode == Mode::Record && s.scripted && s.script.end && s.frame >= s.script.end) {
             // The script's end line: the recording holds frames 0 to end-1, as a replay of it will.
+            // The hash report can still hold a snapshot at frame `end` (taken above), whose input was never recorded.
             s.exit_requested = exit = true;
             FinishLocked(s);
         } else if (s.mode == Mode::Record) {
