@@ -30,7 +30,8 @@ Enter still reaches the game through the recorded sample.
 | `--hash-out report.jsonl` | Writes the hashes. |
 | `--seed number` | Boot RNG seed of a recording (default 0). The recording stores it and a replay uses it. |
 | `--input-script file` | Records scripted input instead of the devices (see [Scripted input](#scripted-input)). |
-| `--rng-log draws.txt` | Lists every draw from the game's RNG: frame, return address and guest thread. A line `P frame b1 b2` (hex) is added when the pause manager byte `0x5892AC` or the cached `0x6C03D4` changes, checked at each frame boundary and before each draw, and once for the first look. |
+| `--rng-log draws.txt` | Lists every draw from the game's RNG: frame, return address and guest thread. A line `P frame b1 b2` (hex) is added when the pause manager byte `0x5892AC` or the cached `0x6C03D4` changes, checked at each frame boundary and before each draw, and once for the first look. Lines `A` and `R` (`tag frame caller thread ecx arg0`) list calls that change the sound voice list at `0x64CFF8`. |
+| `--dump-at frames --dump-dir folder` | Writes the guest memory the hash covers to `folder/frame-NNNNNN.bin` at each listed frame (comma-separated, 1 or more, at most 16). Taken at the same frame boundary as `--hash-out`, in any session mode. Both options are needed and the folder is created if missing (see [Memory dumps](#memory-dumps)). |
 | `--netplay-host port` | Hosts an online session as player 1 (see [Online test (LAN)](#online-test-lan)). |
 | `--netplay-join address:port` | Joins a host as player 2. |
 | `--netplay-delay frames` | Input delay of an online session, 1 to 8 (default 2). Only the host's value counts. |
@@ -200,6 +201,39 @@ The physical alias at `0xF0000000` is not scanned.
 
 Hashes are taken at the frame boundary while other guest threads keep running.
 A difference can therefore come from execution order alone.
+
+## Memory dumps
+
+The hash says that a 64 KiB block differs, not which bytes. `--dump-at 120,600 --dump-dir dumps` writes
+`dumps/frame-000120.bin` and `dumps/frame-000600.bin` at those frame boundaries, the point where `--hash-out` hashes.
+A dump holds every block `HashBlocks` covers (same memory view, same region scan), through a `.tmp` file that is renamed
+when complete. Frames that are not listed cost one lookup in the list.
+The option works with `--record`, `--replay` and online sessions, and needs a session.
+
+Format, little endian:
+
+```text
+header  char magic[4] = "OSD1", u32 version = 1, u32 frame, u32 block count
+block   u32 va, u8 kind, u8 pad[3], u32 committed-page bitmap (bit i = page i, 16 bits used), 65536 bytes
+```
+
+`kind` is the order of the labels above: 0 image, 1 virtual, 2 kernel, 3 physical, 4 system, 5 stack.
+Pages that are not committed are zeros in the file. Blocks follow in address order.
+
+### Finding a desync
+
+1. Run both copies with the same `--dump-at` frames, for example `--dump-at 120,180 --dump-dir <own folder>`.
+   Use frames where the per-block hashes already differ, and one later frame of the same copy.
+2. `python tools/netplay_dump_diff.py a/frame-000120.bin b/frame-000120.bin --words`
+   lists blocks present on one side only, the differing bytes per region kind and the differing byte runs
+   (`va kind length bytes_A bytes_B`, runs closer than 16 bytes merged, `--top 40` of them, `0` for all).
+   `--kind image` and `--range 0xSTART-0xEND` (END excluded) narrow the comparison.
+   `--words` adds the differing aligned 32-bit words, flagged `ptr?` when both values point into a committed block and
+   `counter?` when they differ by less than 4096.
+3. `--three a/frame-000180.bin` (the same copy as A, later) marks each run `volatile` if A changed there between the two
+   frames and `fixed` if it did not. A fixed run is state that diverged once and stayed.
+
+The tool exits with 0 for identical dumps, 1 for different ones and 2 for an invalid file.
 
 ## Measuring a session
 

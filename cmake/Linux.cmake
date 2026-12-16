@@ -18,7 +18,7 @@ set(OPENSHAO_SHARED_SOURCES
     src/mouse_state.cpp src/raster_compat.cpp src/pipeline_precompile.cpp src/pipeline_room.cpp src/pipeline_assets.cpp src/ed_nexus.cpp src/ed_nexus_progress.cpp src/dialogue_restore.cpp src/pause_recomp.cpp src/versus_input.cpp src/strip_orientation.cpp src/strip_orientation_hooks.cpp src/survival5_recovery_hooks.cpp src/aspect_ratio.cpp src/aspect_hooks.cpp src/kontent_menu.cpp src/difficulty.cpp src/difficulty_progress.cpp src/save_pages.cpp src/save_pages_book.cpp src/audio_flags.cpp src/audio_options.cpp
     src/survival_mode.cpp src/fighter_selection.cpp src/survival_session.cpp src/survival_levels.cpp src/survival_unlock.cpp src/campaign_moves_database.cpp src/campaign_moves.cpp
     src/campaign_finishers.cpp src/fighter_proportions.cpp
-    src/netplay/recording.cpp src/netplay/state_hash.cpp src/netplay/session.cpp src/netplay/title_hooks.cpp src/netplay/input_script.cpp src/netplay/lockstep.cpp src/netplay/udp.cpp src/netplay/session_clock.cpp
+    src/netplay/recording.cpp src/netplay/state_hash.cpp src/netplay/state_dump.cpp src/netplay/session.cpp src/netplay/title_hooks.cpp src/netplay/input_script.cpp src/netplay/lockstep.cpp src/netplay/udp.cpp src/netplay/session_clock.cpp
     src/language_pack.cpp src/language_archive.cpp src/language_credits.cpp src/virtual_file.cpp src/mods/runtime.cpp)
 
 # Vulkan: pinned headers and glslang HLSL; the loader is opened through SDL at run time.

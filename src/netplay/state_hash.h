@@ -25,6 +25,18 @@ struct MemoryView {
     uint32_t image_begin = 0, image_end = 0;
 };
 
+// A 64 KiB block with at least one committed page, as the region scan finds it. page[i] is the data of the i-th 4 KiB
+// page, nullptr when uncommitted; bit i of mask is set when it is committed.
+struct BlockPages {
+    uint32_t va;
+    RegionKind kind;
+    uint32_t mask;
+    const uint8_t* page[kHashBlock / kHashPage];
+};
+// Calls visit for every such block, in address order. HashBlocks and the memory dump both use this scan, so they cover
+// exactly the same bytes.
+void ScanBlocks(const MemoryView& view, const std::function<void(const BlockPages&)>& visit);
+
 // One hash per 64 KiB block that has a committed page. The set of committed pages is part of
 // each block hash, so a commit or decommit is a difference even when the bytes match.
 std::vector<BlockHash> HashBlocks(const MemoryView& view);

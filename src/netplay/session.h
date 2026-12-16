@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 #include "core/input.h"
 
 // Recording, replay and state hashes: the deterministic base of online play.
@@ -15,6 +16,8 @@ struct Settings {
     uint32_t seed = 0;        // boot RNG seed of a recording; a replay takes the recording's
     std::filesystem::path rng_log;  // one line per game RNG draw: frame, caller, guest thread
     std::filesystem::path input_script;  // a recording takes its input from this script, not the devices
+    std::vector<uint32_t> dump_frames;  // --dump-at: frame boundaries at which the guest memory is written to dump_dir
+    std::filesystem::path dump_dir;
     Online online = Online::Off;
     std::string address;      // Join: the host's IPv4 address or name
     uint16_t port = 0;        // Host: the UDP port to listen on; Join: the host's port
@@ -39,6 +42,8 @@ uint32_t HostRandom(uint32_t site);
 // Logs one draw from the game's RNG when --rng-log is set.
 bool LoggingRandom();
 void LogRandomDraw(uint32_t caller, uint32_t thread);
+// Logs one call of a probed guest function when --rng-log is set: "tag frame caller thread ecx arg0".
+void LogProbe(char tag, uint32_t caller, uint32_t thread, uint32_t ecx, uint32_t arg0);
 // Opens the files and publishes frame 0. Called once the save folder is known, before boot.
 bool Start(const std::filesystem::path& save_directory, std::string& error);
 // The game-facing poll: the frame's sample while a session runs, otherwise the live device.

@@ -34,6 +34,8 @@ struct Options {
     std::filesystem::path launcher_test; // hidden: runs the launcher without a window for automated checks
     std::filesystem::path record, replay, hash_out, rng_log, input_script; // netplay determinism sessions
     unsigned hash_every = 0;
+    std::filesystem::path dump_dir;  // --dump-dir, with --dump-at (comma-separated frames, kept as given)
+    std::string dump_at;
     uint32_t seed = 0;
     // LAN lockstep (--netplay-host PORT | --netplay-join ADDRESS:PORT); 0 or empty when not given
     unsigned net_host_port = 0, net_join_port = 0, net_delay = 0;

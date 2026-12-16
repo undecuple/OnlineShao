@@ -26,6 +26,7 @@
 #include "support_report.h"
 #include "restart.h"
 #include "netplay/session.h"
+#include "netplay/state_dump.h"
 #include "difficulty.h"
 #include "launcher_settings.h"
 #include <atomic>
@@ -134,6 +135,18 @@ int Configure() {
         else if (arg == L"--hash-out" && i + 1 < argc) options.hash_out = argv[++i];
         else if (arg == L"--hash-every" && i + 1 < argc) options.hash_every = unsigned(number(argv[++i], 36000));
         else if (arg == L"--rng-log" && i + 1 < argc) options.rng_log = argv[++i];
+        else if (arg == L"--dump-dir" && i + 1 < argc) {
+            options.dump_dir = argv[++i];
+            if (options.dump_dir.empty()) invalid = true;
+        }
+        else if (arg == L"--dump-at" && i + 1 < argc) {
+            // Digits and commas only; the list itself is checked after the loop.
+            for (const wchar_t* c = argv[++i]; *c; ++c) {
+                if ((*c < L'0' || *c > L'9') && *c != L',') invalid = true;
+                else options.dump_at.push_back(char(*c));
+            }
+            if (options.dump_at.empty()) invalid = true;
+        }
         else if (arg == L"--input-script" && i + 1 < argc) options.input_script = argv[++i];
         else if (arg == L"--netplay-host" && i + 1 < argc) options.net_host_port = unsigned(number(argv[++i], 65535));
         else if (arg == L"--netplay-join" && i + 1 < argc) {
@@ -182,6 +195,11 @@ int Configure() {
     if (options.seed && options.record.empty()) invalid = true;
     if (!options.input_script.empty() && options.record.empty() && !online) invalid = true;
     if (!options.rng_log.empty() && options.record.empty() && options.replay.empty() && !online) invalid = true;
+    // The memory dump needs both options and a session; the list is at most 16 frames of 1 or more.
+    std::vector<uint32_t> dump_frames;
+    if (options.dump_at.empty() != options.dump_dir.empty()) invalid = true;
+    if (!options.dump_at.empty() && (!netplay::ParseDumpFrames(options.dump_at, dump_frames) ||
+        (options.record.empty() && options.replay.empty() && !online))) invalid = true;
     if ((!options.record.empty() || !options.replay.empty() || online) && (options.host_test || options.setup || options.configure_only ||
         options.validate_disc || options.validate_language_pack || options.resume_main_menu || options.virtual_gamepads)) invalid = true;
     if ((options.background && !options.timeout) || (options.host_test && !options.background)) invalid = true;
@@ -200,7 +218,7 @@ int Configure() {
            options.validate_disc || options.validate_language_pack)invalid=true;
     }
     if (invalid) {
-        std::fprintf(stderr, "Usage: OpenShao [--configure | --no-launcher | --setup] [--disc game.iso | --game folder] [--register-disc game.iso | --validate-disc game.iso] [--validate-language-pack] [--language-pack folder] [--paths] [--data-dir folder] [--save-dir folder | --portable-saves] [--record file.smrec [--seed number] [--input-script file] | --replay file.smrec] [--hash-every frames --hash-out report.jsonl] [--rng-log draws.txt] [--netplay-host port | --netplay-join address:port [--netplay-delay 1-8] [--input-script file] [--record file.smrec] [--hash-every frames] [--hash-out report.jsonl] [--rng-log draws.txt]]\n");
+        std::fprintf(stderr, "Usage: OpenShao [--configure | --no-launcher | --setup] [--disc game.iso | --game folder] [--register-disc game.iso | --validate-disc game.iso] [--validate-language-pack] [--language-pack folder] [--paths] [--data-dir folder] [--save-dir folder | --portable-saves] [--record file.smrec [--seed number] [--input-script file] | --replay file.smrec] [--hash-every frames --hash-out report.jsonl] [--rng-log draws.txt] [--dump-at frame,frame,... --dump-dir folder] [--netplay-host port | --netplay-join address:port [--netplay-delay 1-8] [--input-script file] [--record file.smrec] [--hash-every frames] [--hash-out report.jsonl] [--rng-log draws.txt] [--dump-at frame,frame,... --dump-dir folder]]\n");
         return 2;
     }
 #ifdef _WIN32
@@ -251,6 +269,8 @@ int Configure() {
     session_settings.hash_every = options.hash_every;
     session_settings.seed = options.seed;
     session_settings.rng_log = options.rng_log;
+    session_settings.dump_dir = options.dump_dir;
+    netplay::ParseDumpFrames(options.dump_at, session_settings.dump_frames);  // validated above; empty when not given
     session_settings.input_script = options.input_script;
     if (options.net_host_port) {
         session_settings.online = netplay::session::Online::Host;

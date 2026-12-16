@@ -42,6 +42,8 @@ extern "C" void __imp__sub_000F490E(X86Context& ctx, uint8_t*) {
     for (unsigned i = 0; i < 8; ++i) kernel::W16(out + i * 2, wall[i]);
 }
 extern "C" void __imp__sub_0015A430(X86Context&, uint8_t*) {}
+extern "C" void __imp__sub_00143450(X86Context&, uint8_t*) {}
+extern "C" void __imp__sub_00143550(X86Context&, uint8_t*) {}
 namespace logx {
 void Write(Level, const char*, ...) {}
 void Flush() {}

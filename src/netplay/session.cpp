@@ -28,6 +28,7 @@
 #include "netplay/lockstep.h"
 #include "netplay/recording.h"
 #include "netplay/session_clock.h"
+#include "netplay/state_dump.h"
 #include "netplay/state_hash.h"
 #include "netplay/title_hooks.h"
 #include "netplay/udp.h"
@@ -55,6 +56,8 @@ struct State {
     uint32_t seed = 0;
     std::map<uint32_t, uint64_t> host_draws;  // HostRandom draws so far, per call site
     uint64_t snapshots = 0;
+    std::vector<uint32_t> dump_frames;  // sorted; empty unless --dump-at
+    fs::path dump_dir;
     // Online. net and endpoint are never destroyed (guest threads may still wait on them at exit); Finish
     // only closes them.
     std::unique_ptr<lockstep::Lockstep> net;
@@ -167,12 +170,14 @@ uint32_t ImageEnd() {
     const uint32_t base = kernel::R32(0x10104), size = kernel::R32(0x1010C);
     return base == 0x10000 && size < 0x7FF00000u ? base + size : base;
 }
+MemoryView GuestView() {
+    return {[](uint32_t page) -> const uint8_t* {
+                return mem::IsCommitted(page) ? kernel::g_base + page : nullptr;
+            }, 0x10000, ImageEnd()};
+}
 // Hashes all guest memory; callers do not hold the session lock.
 std::string SnapshotLine(uint32_t frame) {
-    MemoryView view{[](uint32_t page) -> const uint8_t* {
-                        return mem::IsCommitted(page) ? kernel::g_base + page : nullptr;
-                    }, 0x10000, ImageEnd()};
-    const auto blocks = HashBlocks(view);
+    const auto blocks = HashBlocks(GuestView());
     std::string line = "{\"frame\":" + std::to_string(frame) + ",\"total\":\"" + Hex64(Combine(blocks)) + "\",\"blocks\":[";
     line.reserve(blocks.size() * 40 + 64);
     for (size_t i = 0; i < blocks.size(); ++i) {
@@ -357,6 +362,11 @@ void LogRandomDraw(uint32_t caller, uint32_t thread) {
         std::fprintf(s.rng_log, "%u %08X %X\n", s.frame, caller, thread);
     }
 }
+void LogProbe(char tag, uint32_t caller, uint32_t thread, uint32_t ecx, uint32_t arg0) {
+    auto& s = S();
+    std::lock_guard guard(s.lock);
+    if (s.rng_log) std::fprintf(s.rng_log, "%c %u %08X %X %08X %08X\n", tag, s.frame, caller, thread, ecx, arg0);
+}
 uint32_t HostRandom(uint32_t site) {
     auto& s = S();
     std::lock_guard guard(s.lock);
@@ -437,6 +447,14 @@ bool Start(const fs::path& save_directory, std::string& error) {
         const std::string head = "{\"format\":1,\"mode\":\"" + std::string(ModeName(s.mode)) +
             "\",\"hash_every\":" + std::to_string(s.hash_every) + ",\"block\":" + std::to_string(kHashBlock) + "}\n";
         std::fwrite(head.data(), 1, head.size(), s.report);
+    }
+    if (!s.settings.dump_frames.empty() && !s.settings.dump_dir.empty()) {
+        std::error_code ec;
+        fs::create_directories(s.settings.dump_dir, ec);
+        if (!fs::is_directory(s.settings.dump_dir, ec)) { error = "cannot create the memory dump folder"; return false; }
+        s.dump_frames = s.settings.dump_frames;
+        std::sort(s.dump_frames.begin(), s.dump_frames.end());
+        s.dump_dir = s.settings.dump_dir;
     }
     if (!s.settings.rng_log.empty()) {
         s.rng_log = OpenWrite(s.settings.rng_log);
@@ -551,6 +569,16 @@ void FrameBoundary() {
             guard.lock();
             if (s.finished) return;
             if (s.report) WriteSnapshot(s, line);
+        }
+        if (!s.dump_frames.empty() && std::binary_search(s.dump_frames.begin(), s.dump_frames.end(), frame)) {
+            // Same point as the hash above, so the dumps of two copies line up with their reports. Written without the
+            // lock too; dump_dir never changes after Start.
+            const fs::path dir = s.dump_dir;
+            guard.unlock();
+            std::string dump_error;
+            if (!WriteDump(GuestView(), frame, dir, dump_error)) LOGE("netplay: frame %u: %s", frame, dump_error.c_str());
+            guard.lock();
+            if (s.finished) return;
         }
         FrameSample next{};
         if (s.mode == Mode::Online) {

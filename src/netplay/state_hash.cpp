@@ -55,26 +55,34 @@ const char* KindName(RegionKind kind) {
     return "unknown";
 }
 
-std::vector<BlockHash> HashBlocks(const MemoryView& view) {
-    std::vector<BlockHash> out;
+void ScanBlocks(const MemoryView& view, const std::function<void(const BlockPages&)>& visit) {
     for (const auto& range : kRanges) {
         for (uint64_t block = range.begin; block < range.end; block += kHashBlock) {
-            uint64_t h = 0, mask = 0;
-            bool any = false;
+            BlockPages found{};
             for (uint32_t i = 0; i < kHashBlock / kHashPage; ++i) {
                 const auto page = uint32_t(block + uint64_t(i) * kHashPage);
                 const uint8_t* data = page < range.end ? view.page(page) : nullptr;
-                if (!data) continue;
-                any = true;
-                mask |= 1ull << i;
-                h = Xxh64(data, kHashPage, h ^ (uint64_t(i) + 1) * P5);
+                found.page[i] = data;
+                if (data) found.mask |= 1u << i;
             }
-            if (!any) continue;
-            auto kind = range.kind;
-            if (kind == RegionKind::Virtual && block < view.image_end && block + kHashBlock > view.image_begin) kind = RegionKind::Image;
-            out.push_back({uint32_t(block), kind, Xxh64(&mask, 8, h)});
+            if (!found.mask) continue;
+            found.va = uint32_t(block);
+            found.kind = range.kind;
+            if (found.kind == RegionKind::Virtual && block < view.image_end && block + kHashBlock > view.image_begin) found.kind = RegionKind::Image;
+            visit(found);
         }
     }
+}
+
+std::vector<BlockHash> HashBlocks(const MemoryView& view) {
+    std::vector<BlockHash> out;
+    ScanBlocks(view, [&out](const BlockPages& block) {
+        uint64_t h = 0;
+        for (uint32_t i = 0; i < kHashBlock / kHashPage; ++i)
+            if (block.page[i]) h = Xxh64(block.page[i], kHashPage, h ^ (uint64_t(i) + 1) * P5);
+        const uint64_t mask = block.mask;
+        out.push_back({block.va, block.kind, Xxh64(&mask, 8, h)});
+    });
     return out;
 }
 

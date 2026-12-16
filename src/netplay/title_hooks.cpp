@@ -85,3 +85,25 @@ X86_FUNC(sub_0015A430) {
     }
     __imp__sub_0015A430(ctx, base);
 }
+
+// Probes on the sound voice list at 0x64CFF8 (--rng-log), which sub_001A0CE0 reads before its RNG draws:
+// A = sub_00143450 (pushes the list), R = sub_00143550 (pushes the list). Each line names the frame, return address,
+// guest thread, ecx and the first stack argument, so two runs show which thread changes the list and on which frame.
+X86_EXTERN_FUNC(__imp__sub_00143450);
+X86_FUNC(sub_00143450) {
+    using namespace openshao::netplay;
+    if (session::LoggingRandom()) {
+        const auto* thread = kernel::Current();
+        session::LogProbe('A', kernel::R32(ctx.esp), thread ? thread->id : 0, ctx.ecx, kernel::R32(ctx.esp + 4));
+    }
+    __imp__sub_00143450(ctx, base);
+}
+X86_EXTERN_FUNC(__imp__sub_00143550);
+X86_FUNC(sub_00143550) {
+    using namespace openshao::netplay;
+    if (session::LoggingRandom()) {
+        const auto* thread = kernel::Current();
+        session::LogProbe('R', kernel::R32(ctx.esp), thread ? thread->id : 0, ctx.ecx, kernel::R32(ctx.esp + 4));
+    }
+    __imp__sub_00143550(ctx, base);
+}
