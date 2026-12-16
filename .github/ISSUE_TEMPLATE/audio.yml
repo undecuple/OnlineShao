@@ -3,11 +3,15 @@ description: Missing, cut, repeated, wrong-language or distorted music, effects,
 title: "[Audio] "
 labels: ["audio", "needs triage"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        You can include multiple modes, screens or locations in one report. Group the details by mode, screen or location.
   - type: textarea
     id: environment
     attributes:
       label: Environment
-      description: Version, system, renderer and settings. **Report a bug** on the launcher's Support page copies this information. Paste it here.
+      description: Paste the environment copied by **Report a bug** on the launcher's Support page. Otherwise, enter your OpenShao version and operating system.
       render: text
     validations:
       required: true
@@ -30,14 +34,13 @@ body:
   - type: dropdown
     id: output
     attributes:
-      label: Audio output
-      description: Konfigure Recompilation > Audio.
+      label: Audio outputs
+      description: Select the outputs you tested in Konfigure Recompilation > Audio.
+      multiple: true
       options:
         - Mono
         - Stereo
         - Surround
-    validations:
-      required: true
   - type: dropdown
     id: restored_dialogue
     attributes:
@@ -47,20 +50,32 @@ body:
         - "On"
         - "Off"
         - Same problem with both settings
-    validations:
-      required: true
-  - type: input
+  - type: dropdown
+    id: characters
+    attributes:
+      label: Playable characters
+      description: Select all fighters involved. Name any modded fighter in the report.
+      multiple: true
+      options:
+        - Liu Kang
+        - Kung Lao
+        - Scorpion
+        - Sub-Zero
+        - Baraka
+        - Johnny Cage
+        - Kitana
+        - Reptile
+        - Other (modded character)
+  - type: textarea
     id: location
     attributes:
-      label: Location in the game
-      description: Chapter, area, cutscene or Survival level, and the characters you were using.
-    validations:
-      required: true
+      label: In-game locations, cutscenes or menus
+      description: List the chapters, rooms, cutscenes, arenas, Survival levels or menus covered by this report, if relevant.
   - type: textarea
     id: description
     attributes:
       label: Description
-      description: What you hear, and what the original game plays at the same moment.
+      description: For each mode, screen or location, describe what you hear or see, what you expected and how to reach that moment.
     validations:
       required: true
   - type: textarea
@@ -72,22 +87,9 @@ body:
     id: mods
     attributes:
       label: Enabled mods and language packs
-      description: Write "None" if you play without mods. Dubbing and voice mods can replace original lines.
-    validations:
-      required: true
+      description: List relevant mods or language packs if you did not attach a diagnostic report.
   - type: textarea
     id: attachments
     attributes:
       label: Recording and diagnostic report
-      description: Drag a short video or audio recording and the diagnostic ZIP from the launcher's Support page here.
-    validations:
-      required: true
-  - type: checkboxes
-    id: checks
-    attributes:
-      label: Checks
-      options:
-        - label: I use the latest OpenShao release.
-          required: true
-        - label: I searched the existing issues for this problem.
-          required: true
+      description: Attach a short recording or a reviewed diagnostic ZIP from the launcher's Support page if available.

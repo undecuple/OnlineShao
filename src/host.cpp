@@ -26,6 +26,7 @@
 #include "support_report.h"
 #include "restart.h"
 #include "netplay/session.h"
+#include "difficulty.h"
 #include "launcher_settings.h"
 #include <cerrno>
 #include <limits>
@@ -232,6 +233,7 @@ bool OpenSaveDirectory(const std::wstring& name, std::filesystem::path& result, 
             LOGR("Save directory: %s%s", result.string().c_str(), migrate ? " (configured save location)" : " (explicit/portable/isolated)");
 #endif
             restart::SaveDirectory(result);
+            difficulty::ConvertLegacyProgress();
             if (netplay::session::Requested() && !netplay::session::Start(result, error)) {
                 // A replay under other conditions would measure the wrong thing; stop before boot.
                 LOGE("netplay: %s", error.c_str());

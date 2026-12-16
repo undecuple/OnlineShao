@@ -1,18 +1,22 @@
 name: Gameplay or menu bug
-description: Something in the game, its menus or the launcher does not work as in the original game.
+description: Report an existing feature that behaves incorrectly in gameplay, menus or the launcher.
 title: "[Bug] "
 labels: ["bug", "needs triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve OpenShao. Use **Report a bug** on the launcher's **Support** page to fill the environment field automatically.
-        For a crash, freeze or startup failure, use the **Crash, freeze or startup failure** form instead.
+        Use **Report a bug** on the launcher's **Support** page to fill the environment field automatically.
+
+        You can include multiple modes, screens or locations in one report. Group the details by mode, screen or location.
+
+        For a crash, freeze or startup failure, use the [crash form](https://github.com/OAleex/OpenShao/issues/new?template=crash.yml).
+        To suggest a change, use [New feature](https://github.com/OAleex/OpenShao/issues/new?template=feature_request.yml) or [Quality of life](https://github.com/OAleex/OpenShao/issues/new?template=quality_of_life.yml).
   - type: textarea
     id: environment
     attributes:
       label: Environment
-      description: Version, system, renderer and display settings. The launcher fills this field. Otherwise, copy the version from the launcher's About page.
+      description: The launcher fills this field. If you opened it directly, enter your OpenShao version and operating system.
       render: text
     validations:
       required: true
@@ -20,6 +24,8 @@ body:
     id: area
     attributes:
       label: Where does it happen?
+      description: Select all modes or screens covered by this report.
+      multiple: true
       options:
         - Story Mode
         - Survival Mode
@@ -37,34 +43,53 @@ body:
     id: players
     attributes:
       label: Players
+      description: Select all ways you played when the problem occurred.
+      multiple: true
       options:
         - Single Player
         - Ko-op
+        - Two players (Versus)
         - Not in gameplay
+        - Unsure
     validations:
       required: true
   - type: dropdown
+    id: characters
+    attributes:
+      label: Playable characters
+      description: Select all fighters involved. Name any modded fighter in the report.
+      multiple: true
+      options:
+        - Liu Kang
+        - Kung Lao
+        - Scorpion
+        - Sub-Zero
+        - Baraka
+        - Johnny Cage
+        - Kitana
+        - Reptile
+        - Other (modded character)
+  - type: dropdown
     id: difficulty
     attributes:
-      label: Difficulty
+      label: Difficulty settings
+      description: Select all affected difficulty settings in Story or Survival.
+      multiple: true
       options:
         - Easy
         - Normal
         - Hard
         - Monk
-        - Not applicable
-  - type: input
+  - type: textarea
     id: location
     attributes:
-      label: Location in the game
-      description: Chapter, area or Survival level, and the characters you were using.
-    validations:
-      required: true
+      label: In-game locations or menus
+      description: List the chapters, rooms, arenas, Survival levels or menus covered by this report, if relevant.
   - type: textarea
     id: steps
     attributes:
       label: Steps to reproduce
-      description: List each action from a save or from the main menu.
+      description: List each action from a save or the main menu. Group the steps by mode, screen or location when they differ.
       placeholder: |
         1.
         2.
@@ -75,24 +100,27 @@ body:
     id: expected
     attributes:
       label: Expected behavior
-      description: What happens in the original Xbox game.
+      description: Describe what you expected in each affected mode, screen or location.
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
       label: Actual behavior
+      description: Describe what happened in each affected mode, screen or location.
     validations:
       required: true
   - type: dropdown
     id: frequency
     attributes:
       label: How often does it happen?
+      description: If the frequency varies, describe it for each mode, screen or location in the report.
       options:
         - Every time
         - Often
         - Rarely
         - Once
+        - Varies by mode, screen or location
     validations:
       required: true
   - type: textarea
@@ -104,24 +132,9 @@ body:
     id: mods
     attributes:
       label: Enabled mods and language packs
-      description: Write "None" if you play without mods.
-    validations:
-      required: true
+      description: List the enabled mods if they are relevant and you did not attach a diagnostic report.
   - type: textarea
     id: attachments
     attributes:
       label: Diagnostic report, screenshots or video
-      description: Generate a report on the launcher's Support page and drag the ZIP here. Add screenshots or a short video if the problem is visible.
-    validations:
-      required: true
-  - type: checkboxes
-    id: checks
-    attributes:
-      label: Checks
-      options:
-        - label: I use my own copy of the USA/Europe Xbox release of Mortal Kombat - Shaolin Monks.
-          required: true
-        - label: I use the latest OpenShao release.
-          required: true
-        - label: I searched the existing issues for this problem.
-          required: true
+      description: Attach a reviewed diagnostic ZIP from the launcher's Support page if available. Screenshots or a short video can help show the problem.
