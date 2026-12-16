@@ -1,4 +1,5 @@
 #include "kernel/kernel.h"
+#include "netplay/session_clock.h"
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -65,5 +66,13 @@ int main() {
     Check(blanks == 1 && polls == 1, "failed sound loads must retain the native retry pacing");
     Wait(0x152026, 0xFFFFFFFFu, 0);
     Check(blanks == 0 && polls > 0, "long loads must return control to the native servicing loop");
+    // In a session the wait ends on completion, not on wall time: a load that needs more than the 16.667 ms window
+    // is still waited for, and only the poll limit (8000) ends a read that never completes.
+    openshao::netplay::session_clock::Start(openshao::netplay::session_clock::kDefaultBase);
+    Wait(0x152026, 200, 0);  // 200 polls of 250 us outlast the window by far
+    Check(blanks == 0 && polls == 201, "a session waits for the load to complete, whatever the wall time");
+    Wait(0x152026, 0xFFFFFFFFu, 0);
+    Check(blanks == 0 && polls == 8000, "a session ends a read that never completes after a fixed number of polls");
+    openshao::netplay::session_clock::Stop();
     std::puts("audio load wait: ok");
 }

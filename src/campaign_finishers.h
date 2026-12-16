@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include "netplay/session_clock.h"
 
 struct X86Context;
 
@@ -14,7 +15,10 @@ void Update(X86Context& ctx);
 
 // Renewed by Update during an extra's gate sequence; lapses on its own if Update stops.
 inline std::atomic<int64_t> pause_lock_until{0};
+// Milliseconds on the host clock, or on the frame count (1000/60 ms per frame) while a netplay session runs: the lock
+// removes Start from the input the game reads, so a lease that lapsed on wall time would differ between two copies.
 inline int64_t PauseLockNow() {
+    if (netplay::session_clock::ClockActive()) return int64_t(netplay::session_clock::Frame()) * 1000 / 60;
     return std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }

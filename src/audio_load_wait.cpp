@@ -1,4 +1,5 @@
 #include "kernel/kernel.h"
+#include "netplay/session_clock.h"
 #include <chrono>
 #include <thread>
 
@@ -9,6 +10,14 @@ X86_FUNC(sub_00123920) {
         __imp__sub_00123920(ctx, base);
         return;
     }
+    // Outside a session a long read gives up after one simulation interval and yields to the audio loop. In a session
+    // that cut-off would depend on wall time: one copy could see the header as still loading in a frame where the other
+    // saw it ready. So a session waits for CRI to finish (the outcome, "loaded", is the same on every run) and keeps
+    // only a poll limit of about two seconds as a guard against a read that never completes, which a healthy
+    // run does not reach.
+    const bool framed = openshao::netplay::session_clock::ClockActive();
+    constexpr unsigned kSessionPolls = 8000;  // x 250 us
+    unsigned polls = 0;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(16667);
     for (;;) {
         auto query = ctx;
@@ -19,7 +28,8 @@ X86_FUNC(sub_00123920) {
             return;
         }
         // A long read yields to the audio loop once per simulation interval.
-        if (status == 0 || std::chrono::steady_clock::now() >= deadline) break;
+        if (status == 0) break;
+        if (framed ? ++polls >= kSessionPolls : std::chrono::steady_clock::now() >= deadline) break;
         std::this_thread::sleep_for(std::chrono::microseconds(250));
     }
     ctx.esp += 4;

@@ -28,8 +28,10 @@
 #include "netplay/session.h"
 #include "difficulty.h"
 #include "launcher_settings.h"
+#include <atomic>
 #include <cerrno>
 #include <limits>
+#include <memory>
 #include <algorithm>
 
 namespace openshao {
@@ -80,7 +82,7 @@ int Configure() {
 #endif
         return support::RunWorker(task) == 0 ? 1 : 10;
     }
-    bool invalid = false, explicit_timeout = false;
+    bool invalid = false, explicit_timeout = false, seed_given = false;
     auto number=[&](const wchar_t* value,uint64_t maximum) {
         wchar_t* end=nullptr;errno=0;
         const auto result=std::wcstoull(value,&end,10);
@@ -133,7 +135,23 @@ int Configure() {
         else if (arg == L"--hash-every" && i + 1 < argc) options.hash_every = unsigned(number(argv[++i], 36000));
         else if (arg == L"--rng-log" && i + 1 < argc) options.rng_log = argv[++i];
         else if (arg == L"--input-script" && i + 1 < argc) options.input_script = argv[++i];
+        else if (arg == L"--netplay-host" && i + 1 < argc) options.net_host_port = unsigned(number(argv[++i], 65535));
+        else if (arg == L"--netplay-join" && i + 1 < argc) {
+            // ADDRESS:PORT; an IPv4 address or a host name, split at the last colon
+            const std::wstring value = argv[++i];
+            const auto colon = value.rfind(L':');
+            if (colon == std::wstring::npos || colon == 0) invalid = true;
+            else {
+                for (size_t k = 0; k < colon; ++k) {
+                    if (value[k] <= L' ' || value[k] > L'~') invalid = true;
+                    else options.net_join_address.push_back(char(value[k]));
+                }
+                options.net_join_port = unsigned(number(value.c_str() + colon + 1, 65535));
+            }
+        }
+        else if (arg == L"--netplay-delay" && i + 1 < argc) options.net_delay = unsigned(number(argv[++i], 8));
         else if (arg == L"--seed" && i + 1 < argc) {
+            seed_given = true;
             const wchar_t* value = argv[++i];  // 0 is a valid seed (the default); number() refuses it
             options.seed = std::wcscmp(value, L"0") == 0 ? 0 : uint32_t(number(value, UINT32_MAX));
         }
@@ -152,12 +170,19 @@ int Configure() {
     if (options.background && !explicit_timeout) options.timeout = 20;
     if (options.timeout > 600 && options.replay.empty()) invalid = true;
     if (!options.record.empty() && !options.replay.empty()) invalid = true;
-    if ((options.hash_every || !options.hash_out.empty()) && options.record.empty() && options.replay.empty()) invalid = true;
-    if (!options.record.empty() && (options.hash_every != 0) != !options.hash_out.empty()) invalid = true;
+    const bool online = options.net_host_port || !options.net_join_address.empty();
+    if (options.net_host_port && !options.net_join_address.empty()) invalid = true;
+    if (options.net_delay && !online) invalid = true;
+    // Netplay takes its input and seed from the session; --hash-every defaults to 60 and --hash-out is optional there.
+    // An input script drives this PC's player from its port 0 column (unattended two-PC tests).
+    if (online && (!options.replay.empty() || seed_given)) invalid = true;
+    if ((options.hash_every || !options.hash_out.empty()) && options.record.empty() && options.replay.empty() && !online) invalid = true;
+    if (!options.record.empty() && !online && (options.hash_every != 0) != !options.hash_out.empty()) invalid = true;
     if (!options.replay.empty() && options.hash_out.empty() && options.hash_every) invalid = true;
-    if ((options.seed || !options.input_script.empty()) && options.record.empty()) invalid = true;
-    if (!options.rng_log.empty() && options.record.empty() && options.replay.empty()) invalid = true;
-    if ((!options.record.empty() || !options.replay.empty()) && (options.host_test || options.setup || options.configure_only ||
+    if (options.seed && options.record.empty()) invalid = true;
+    if (!options.input_script.empty() && options.record.empty() && !online) invalid = true;
+    if (!options.rng_log.empty() && options.record.empty() && options.replay.empty() && !online) invalid = true;
+    if ((!options.record.empty() || !options.replay.empty() || online) && (options.host_test || options.setup || options.configure_only ||
         options.validate_disc || options.validate_language_pack || options.resume_main_menu || options.virtual_gamepads)) invalid = true;
     if ((options.background && !options.timeout) || (options.host_test && !options.background)) invalid = true;
     if (options.virtual_gamepads && (!options.background || options.host_test)) invalid=true;
@@ -175,7 +200,7 @@ int Configure() {
            options.validate_disc || options.validate_language_pack)invalid=true;
     }
     if (invalid) {
-        std::fprintf(stderr, "Usage: OpenShao [--configure | --no-launcher | --setup] [--disc game.iso | --game folder] [--register-disc game.iso | --validate-disc game.iso] [--validate-language-pack] [--language-pack folder] [--paths] [--data-dir folder] [--save-dir folder | --portable-saves] [--record file.smrec [--seed number] [--input-script file] | --replay file.smrec] [--hash-every frames --hash-out report.jsonl] [--rng-log draws.txt]\n");
+        std::fprintf(stderr, "Usage: OpenShao [--configure | --no-launcher | --setup] [--disc game.iso | --game folder] [--register-disc game.iso | --validate-disc game.iso] [--validate-language-pack] [--language-pack folder] [--paths] [--data-dir folder] [--save-dir folder | --portable-saves] [--record file.smrec [--seed number] [--input-script file] | --replay file.smrec] [--hash-every frames --hash-out report.jsonl] [--rng-log draws.txt] [--netplay-host port | --netplay-join address:port [--netplay-delay 1-8] [--input-script file] [--record file.smrec] [--hash-every frames] [--hash-out report.jsonl] [--rng-log draws.txt]]\n");
         return 2;
     }
 #ifdef _WIN32
@@ -219,7 +244,24 @@ int Configure() {
         return 1;
     }
     options.data_dir = paths::Root();
-    netplay::session::Configure({options.record, options.replay, options.hash_out, options.hash_every, options.seed, options.rng_log, options.input_script});
+    netplay::session::Settings session_settings;
+    session_settings.record = options.record;
+    session_settings.replay = options.replay;
+    session_settings.hash_out = options.hash_out;
+    session_settings.hash_every = options.hash_every;
+    session_settings.seed = options.seed;
+    session_settings.rng_log = options.rng_log;
+    session_settings.input_script = options.input_script;
+    if (options.net_host_port) {
+        session_settings.online = netplay::session::Online::Host;
+        session_settings.port = uint16_t(options.net_host_port);
+    } else if (!options.net_join_address.empty()) {
+        session_settings.online = netplay::session::Online::Join;
+        session_settings.address = options.net_join_address;
+        session_settings.port = uint16_t(options.net_join_port);
+    }
+    if (options.net_delay) session_settings.delay = options.net_delay;
+    netplay::session::Configure(session_settings);
     return 0;
 }
 
@@ -266,6 +308,11 @@ void StartWatchdog() {
         std::this_thread::sleep_for(std::chrono::seconds(seconds));
 #endif
         LOGR("OpenShao diagnostic timeout (%u seconds)", seconds);
+        // The exit below skips atexit: write the session summary and close the recording first. It runs on its own
+        // thread and is waited for at most 5 s, so a session stuck on its lock cannot keep the watchdog from ending the process.
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        std::thread([done] { netplay::session::Finish(); done->store(true); }).detach();
+        for (int i = 0; i < 50 && !done->load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
         logx::Flush();
 #ifdef _WIN32
         TerminateProcess(GetCurrentProcess(), 7);

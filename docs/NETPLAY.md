@@ -30,7 +30,11 @@ Enter still reaches the game through the recorded sample.
 | `--hash-out report.jsonl` | Writes the hashes. |
 | `--seed number` | Boot RNG seed of a recording (default 0). The recording stores it and a replay uses it. |
 | `--input-script file` | Records scripted input instead of the devices (see [Scripted input](#scripted-input)). |
-| `--rng-log draws.txt` | Lists every draw from the game's RNG: frame, return address and guest thread. |
+| `--rng-log draws.txt` | Lists every draw from the game's RNG: frame, return address and guest thread. A line `P frame b1 b2` (hex) is added when the pause manager byte `0x5892AC` or the cached `0x6C03D4` changes, checked at each frame boundary and before each draw, and once for the first look. |
+| `--netplay-host port` | Hosts an online session as player 1 (see [Online test (LAN)](#online-test-lan)). |
+| `--netplay-join address:port` | Joins a host as player 2. |
+| `--netplay-delay frames` | Input delay of an online session, 1 to 8 (default 2). Only the host's value counts. |
+| `--input-script file` (online) | Drives this PC's player from the script's port 0 column instead of the pad, for unattended tests. |
 
 A replay checks the executable, `settings.toml`, the save folder, the Xbox cache and the installed mods against the recording.
 It exits with code 60 if any of them differs. Use isolated copies of the data and save folders for each run.
@@ -38,7 +42,7 @@ It exits with code 60 if any of them differs. Use isolated copies of the data an
 
 ## What a session fixes
 
-These changes apply only while `--record` or `--replay` is given:
+These changes apply only while `--record`, `--replay` or an [online session](#online-test-lan) is active:
 
 - **Vertical blank.** The SDK calls the title's vertical blank callback (`0x119030`) from a host thread every 16.667 ms.
   It counts blanks at `0x637B20`, and loading loops draw only when that count changes, so loads took a clock-dependent number of frames.
@@ -47,10 +51,25 @@ These changes apply only while `--record` or `--replay` is given:
   It is pinned to a fixed value after `sub_EDCE9` computes it.
 - **Boot RNG seed.** The seed routine `0x15A2E0` seeds the R250 table at `0x67C250` from `GetSystemTime`.
   In a session `GetSystemTime` returns 1 January 2005 plus the seed in milliseconds, so every seed gives its own time.
-- **Restored dialogue.** Restored lines start on wall-clock silence gaps and drew their variations from the game's RNG.
+- **Restored dialogue.** Restored lines start on silence gaps and drew their variations from the game's RNG.
   In a session they draw from a host RNG seeded by the session, and the game's sequence is left alone.
+  The gaps, caption and voice ages and the queue's waits are counted in frames (1/60 s each, `SessionSeconds`), not on the host clock.
+- **Host timers.** The campaign pause lock (it removes Start from the input) counts its 500 ms lease in frames.
+  The audio load wait (`0x123920`) no longer gives up after 16.667 ms: it waits for the sound header to finish loading,
+  with a limit of 8000 polls (about 2 s) only as a guard against a read that never completes.
+- **Frame pacing.** `native_frames.cpp` and `frame_rate.cpp` decide the number of native updates per Swap from the host clock only above 60 Hz.
+  A session never gets there (`Target()` is 60, so each Swap runs one update and the clock is reset), so they stay as they are.
+  The sleep in `linux_main.cpp` only paces presentation.
 - **Connected ports.** A recording reports ports 0 and 1 connected and ports 2 and 3 empty on every frame, whatever devices are present.
 - **Frame rate.** A session targets 60 frames per second, so each Swap runs exactly one native update.
+- **Clocks.** The game's time sources follow the frame count instead of the host clock:
+  `KeQueryInterruptTime`, `KeQuerySystemTime`, `NtSetSystemTime`, `KeQueryPerformanceCounter`, `rdtsc`, the
+  `KeTickCount`, `KeInterruptTime` and `KeSystemTime` cells and the scanline of `D3DDevice_GetRasterStatus`.
+  Time is `base + frame * 166667 + step` in 100 ns units, where `frame` counts frame boundaries and `step` counts the
+  reads a thread has made since it saw the frame (1 µs each, at most 166666 units, so time never reaches the next frame).
+  `step` is per thread, so another thread's reads never change what a thread sees. The cells are written at each frame
+  boundary and the millisecond host thread leaves them alone. Waits and timers still sleep on the host clock;
+  only the reported time changes. The base is the date `GetSystemTime` reports, so the two agree.
 
 Measured on Linux with an earlier build of these fixes, two runs with the same seed and the same scripted input:
 the actor table, RNG table and game counters matched on every frame through frame 6637, including the loading screens.
@@ -58,13 +77,20 @@ That check hashed those regions only, not the whole memory. This branch has not 
 
 Still open, from the same runs and from reading the code:
 
-- An idle stretch of the front end lasted 634 frames in one run and 694 in another.
-  The likely cause is movie or menu timing read from `KeQueryInterruptTime`, `QueryPerformanceCounter` or `rdtsc`, which follow the host clock.
+- An idle stretch of the front end lasted 634 frames in one run and 694 in another, before the clock fix above.
+  The movie timing read from the host clock is the likely cause; the clock fix has not been measured yet.
 - The RNG sequence diverged from frame 7195. Its cause is not identified yet; `--rng-log` is meant to find the first differing draw.
-- DirectSound marks voices complete on the host audio clock, and the game's sound start code draws from the RNG.
-- A host thread updates `KeTickCount`, `KeInterruptTime` and `KeSystemTime` every millisecond from real time.
-- The campaign pause lock uses a wall-clock lease, and the audio load wait has a 16.667 ms wall-clock deadline.
-- Guest threads still run in parallel, and hashes are taken while they run.
+- At frame 8623 of a run that had matched for 8622 frames, one copy saw the pause manager (`0x5892A8`, byte `0x5892AC`) change
+  one frame before the other. This round makes the host features that could cause it frame-based (dialogue timing, the campaign
+  pause lock, the audio load wait) and adds the R250 index words, `0x5892AC` and `0x6C03D4` to the desync hash and a pause
+  probe to `--rng-log`. None of this has been measured yet, so the cause is not confirmed.
+- The addresses `0x50FFE8` and `0x67C650` (R250 index words) and the one-byte width of `0x6C03D4` are not cited in the sources: unverified.
+- DirectSound marks voices complete on the host audio clock, and the game's sound start code draws from the RNG. Not changed.
+- Other host clocks the game may reach are not covered; only the sources listed under the clocks fix follow the frame count.
+  Photo mode (`photo_mode.cpp`) and the silent audio output (`audio_silent_output.h`) still read the host clock and were not audited for effects on guest state.
+- Guest threads still run in parallel, and hashes are taken while they run. Not changed.
+- An online session has no rollback, no reconnect and no resynchronisation: after a desync both sides keep playing their own state.
+- The input delay is fixed for the session, and the frame-advantage sleep is a simple average that has not been tuned.
 
 ## Scripted input
 
@@ -81,6 +107,68 @@ Still open, from the same runs and from reading the code:
 Digital controls are `up`, `down`, `left`, `right`, `start`, `back`, `lthumb` and `rthumb`.
 `a`, `b`, `x`, `y`, `black`, `white`, `lt` and `rt` are pressed fully. `lx=`, `ly=`, `rx=` and `ry=` set a stick from -32768 to 32767.
 `end` finishes the recording at that frame; otherwise `--timeout` does. A line the game cannot read stops the start.
+
+## Online test (LAN)
+
+This is a first test of delay-based input lockstep between two PCs over UDP. It is not finished: the game is not
+deterministic yet (see [Still open](#what-a-session-fixes)), so the two games can drift apart.
+Use it to measure how far, in Versus mode with each player on their own pad.
+
+```text
+OpenShao --netplay-host 7000                       # PC 1: player 1, game port 0
+OpenShao --netplay-join 192.168.1.20:7000          # PC 2: player 2, game port 1
+```
+
+The address is an IPv4 address or a host name. Start the host first: it waits up to 120 s for the other player,
+and the guest retries for up to 30 s. Open UDP port 7000 (or the one you chose) in the host's firewall.
+`--netplay-delay` sets the input delay in frames, 1 to 8. The default is 2, about 33 ms.
+Only the host's value counts; it sends it to the guest.
+
+Each PC reads its own pad from controller port 0 and plays it as its own player.
+A pad sampled at the end of frame F takes effect in frame F+delay on both PCs, and the first frames are neutral.
+A frame is shown only when both players' input for it is known, so the game waits for a slow peer:
+a warning is logged after 250 ms, and the session ends with an error (exit code 61) after 10 s without any answer.
+Each datagram repeats every input the peer has not confirmed (up to 32 frames), so lost packets cost little.
+A datagram goes out right after each new local frame and again every 16 ms while the game waits for the peer; nothing else is sent more often.
+A normal exit sends BYE and the other side closes too.
+
+What must match, or the host refuses the guest and names the differing keys:
+
+- the executable (`executable_sha256`),
+- `settings.toml` (`settings_sha256`),
+- the Xbox cache (`xbox_cache_fingerprint`),
+- the installed mods (`mods_fingerprint`),
+- the protocol version.
+
+The save folder (`saves_fingerprint`) is only warned about in the log, because unlocks may differ in a first test.
+
+The host picks the boot RNG seed from its clock and sends it; both sides use it as a recording uses `--seed`.
+`--seed`, `--input-script` and `--replay` are refused together with netplay.
+`--record`, `--hash-every` with `--hash-out`, and `--rng-log` still work.
+A recording stores the merged samples exactly as published, so either side's file replays the match with `--replay`
+under the same conditions, including the save folder.
+
+### Desync check
+
+Every `--hash-every` frames (default 60 online) each side hashes the actor table, the game clock, the RNG table and the
+room, campaign and vertical blank counters with XXH64, and sends the hash with its input.
+The first time the two hashes of a frame differ, the log gets one line and play continues:
+
+```text
+netplay: desync at frame 1260: local hash 00000000deadbeef, remote hash 00000000cafef00d
+```
+
+If a hash report is open, it gets one line as well:
+
+```text
+{"desync":true,"frame":1260,"local":"00000000deadbeef","remote":"00000000cafef00d"}
+```
+
+When the session ends, however it ends (`--timeout`, the other player leaving or timing out, closing the window), the log has a summary:
+frames played, waits over 250 ms, the number of hash comparisons and the first desync frame or `none`.
+`none (nothing was compared)` means no hash of the two sides was ever compared, which is not the same as agreeing.
+The hash is taken while other guest threads run, so a single difference can also come from execution order.
+The line is a measurement. The session does not repair or stop.
 
 ## Files
 

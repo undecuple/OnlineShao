@@ -7,6 +7,7 @@
 #include "ed_nexus.h"
 #include "launcher.h"
 #include "netplay/session.h"
+#include "netplay/session_clock.h"
 #include "kernel/kernel.h"
 #include "core/log.h"
 #include <algorithm>
@@ -45,7 +46,16 @@ constexpr uint32_t SceneName = 0x514508, SceneLoadingOrPlaying = 0x514505;
 constexpr uint32_t World = 0x639224, MessageManager = 0x4E6E20;
 
 openshao::dialogue::Queue queue;
-std::chrono::steady_clock::time_point last_update{};
+// The time every decision below is measured in: caption ages, voice ages, silence gaps and the queue's waits all come
+// from UpdateDialogue's `elapsed`. While the session clock runs that is the frame count (1/60 s per frame), otherwise the
+// host clock. A wall-clock gap here once started or skipped restored lines on one copy of a netplay session only.
+// The steady_clock use in AuditSceneAudio further down only bounds a log window and never reaches a decision.
+bool FramedTime() { return openshao::netplay::session_clock::ClockActive(); }
+double DialogueNow() {
+    return FramedTime() ? openshao::netplay::session_clock::SessionSeconds()
+                        : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+openshao::netplay::session_clock::ElapsedTimer update_timer;
 // Silence required before a restored line or caption; `silent` is the last update's verdict.
 double VoiceGap = 0.8, SceneGap = 1.5;
 double quiet = 0, gap = VoiceGap;
@@ -87,7 +97,7 @@ bool Enqueue(const openshao::dialogue::Line& line) {
     if (!line.timed && HeardThisAttempt(line.sound)) return true;
     const bool empty = !queue.Size();
     if (!queue.Push(line)) return false;
-    if (empty) { last_update = std::chrono::steady_clock::now(); quiet = 0; }
+    if (empty) { update_timer.Restart(DialogueNow(), FramedTime()); quiet = 0; }
     return true;
 }
 struct CageCaption {
@@ -1279,10 +1289,7 @@ void UpdateGateWarning(X86Context& ctx, double elapsed, bool paused) {
 }
 
 void UpdateDialogue(X86Context& ctx) {
-    const auto now = std::chrono::steady_clock::now();
-    const double elapsed = last_update.time_since_epoch().count()
-        ? std::chrono::duration<double>(now - last_update).count() : 0;
-    last_update = now;
+    const double elapsed = update_timer.Tick(DialogueNow(), FramedTime());
     SyncAttempt();
     if (attempt_reset) {
         // Death/retry: the map's additions get a fresh start, as on a first visit.
@@ -1556,7 +1563,7 @@ X86_EXTERN_FUNC(__imp__sub_001A1850);
 void ResetDialogueState() {
     if (!kernel::R32(World)) attempt_heard.clear();
     queue.Clear();
-    last_update = {};
+    update_timer = {};
     cinematic_active = false;
     cage = {};
     attack_tutorial = {};
@@ -1802,6 +1809,7 @@ X86_FUNC(sub_000147F0) {
 
 // Scene audio audit hook, set by the audio runtime (absent in tests); see audio_audit.inl.
 void (*openshao_audio_audit)(bool begin);
+// Host clock on purpose: this window only limits how long the audit logs. It decides no dialogue and writes no guest memory.
 static std::chrono::steady_clock::time_point audit_until{};
 static void LogAudioCategories() {
     static bool logged = false;

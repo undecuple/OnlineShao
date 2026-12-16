@@ -6,6 +6,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <vector>
 #include "host.h"
 #include "kernel/kernel.h"
 #include "netplay/recording.h"
@@ -31,6 +32,7 @@ uint32_t last_blank_frame = 0;
 X86_EXTERN_FUNC(sub_00119030);
 X86_EXTERN_FUNC(sub_000EDCE9);
 X86_EXTERN_FUNC(sub_000F490E);
+X86_EXTERN_FUNC(sub_0015A430);
 // The game's own routines the hooks wrap.
 extern "C" void __imp__sub_00119030(X86Context&, uint8_t*) { ++original_blanks; }
 extern "C" void __imp__sub_000EDCE9(X86Context&, uint8_t*) { kernel::W32(0x50C524, 0x11111111); }
@@ -58,7 +60,8 @@ uint32_t CallGuest(X86Context& ctx, uint32_t fn, const uint32_t* args, size_t co
 }
 }
 namespace mem {
-bool IsCommitted(uint32_t va) { return va < 0x12000; }
+// The image header pages and the pages of the pause bytes (0x5892AC, 0x6C03D4); the probe reads FF from any other page.
+bool IsCommitted(uint32_t va) { return va < 0x12000 || va == 0x589000 || va == 0x6C0000; }
 uint32_t AllocSystem(uint32_t, uint32_t) { return 0x700000; }
 }
 namespace openshao {
@@ -101,6 +104,7 @@ int main(int argc, char** argv) {
     settings.hash_every = 2;
     settings.seed = 123456789;
     settings.input_script = root / "script.txt";
+    settings.rng_log = root / "draws.txt";
     session::Configure(settings);
     Check(session::Requested() && !session::Active(), "requested before Start, not active");
     sub_00119030(ctx, kernel::g_base);
@@ -128,7 +132,16 @@ int main(int argc, char** argv) {
     const uint32_t a = session::HostRandom(1), b = session::HostRandom(1), c = session::HostRandom(2);
     Check(std::set<uint32_t>{a, b, c}.size() == 3, "host draws differ by count and by site");
 
-    for (unsigned i = 0; i < 5; ++i) session::FrameBoundary();
+    // The pause probe: a P line for the first look and for each change, before the draw it may cause.
+    ctx.esp = 0x300000;
+    kernel::W32(ctx.esp, 0xABCDEF);
+    sub_0015A430(ctx, kernel::g_base);                       // frame 0: first look, both bytes 0
+    sub_0015A430(ctx, kernel::g_base);                       // no change: a draw line only
+    memory[0x5892AC] = 1;
+    session::FrameBoundary();                                // frame 1: the boundary sees the pause manager change
+    memory[0x6C03D4] = 1;
+    sub_0015A430(ctx, kernel::g_base);                       // frame 1: the draw hook sees the cache change
+    for (unsigned i = 0; i < 4; ++i) session::FrameBoundary();
     Check(callbacks == 4 && last_blank_frame == 4, "each Swap runs the vblank callback once, until the script ends");
     Check(original_blanks == blanks + 4, "the callback inside a Swap reaches the game's routine");
     Check(exit_requests == 1 && !session::Active(), "the end line finishes the session and asks to exit");
@@ -140,7 +153,7 @@ int main(int argc, char** argv) {
     Check(reader.Open(root / "t.smrec", error), "the recording opens");
     Check(reader.Frames() == 5, "frames 0 to end-1 are recorded");
     const auto& meta = reader.Metadata();
-    Check(meta.find("\"format\":2") != std::string::npos && meta.find("\"rules\":\"") != std::string::npos &&
+    Check(meta.find("\"format\":3") != std::string::npos && meta.find("\"rules\":\"") != std::string::npos &&
           meta.find("\"seed\":123456789") != std::string::npos, "the metadata holds format, rules and seed");
     FrameSample frame{};
     Check(reader.Frame(4, frame) && frame[0].buttons == 0x10 && frame[0].connected && frame[1].connected &&
@@ -156,6 +169,16 @@ int main(int argc, char** argv) {
     Check(snapshots == 2, "snapshots at frames 2 and 4");
     Check(last.find("\"snapshots\":2") != std::string::npos && last.find("\"complete\":true") != std::string::npos,
           "the report footer is complete");
+    std::ifstream draws(root / "draws.txt");
+    std::vector<std::string> log;
+    while (std::getline(draws, line)) log.push_back(line);
+    const std::vector<std::string> expected_log{
+        "P 0 00 00", "0 00ABCDEF 0", "0 00ABCDEF 0",
+        "P 1 01 00",
+        "P 1 01 01", "1 00ABCDEF 0",
+    };
+    Check(log == expected_log, "the RNG log holds draw lines unchanged and a P line for each pause change");
+    if (log != expected_log) for (const auto& l : log) std::printf("  log: %s\n", l.c_str());
     if (failures) return 1;
     std::printf("netplay session: all checks passed\n");
     return 0;

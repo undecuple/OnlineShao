@@ -1,12 +1,15 @@
 #include "netplay/session.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -21,15 +24,19 @@
 #include "mods/sha256.h"
 #include "netplay/frame_input.h"
 #include "netplay/input_script.h"
+#include "netplay/lockstep.h"
 #include "netplay/recording.h"
+#include "netplay/session_clock.h"
 #include "netplay/state_hash.h"
 #include "netplay/title_hooks.h"
+#include "netplay/udp.h"
 #include "runtime_paths.h"
 
 namespace openshao::netplay::session {
 namespace fs = std::filesystem;
 namespace {
-enum class Mode { Off, Record, Replay };
+using namespace std::chrono_literals;
+enum class Mode { Off, Record, Replay, Online };
 struct State {
     std::mutex lock;
     Settings settings;
@@ -47,7 +54,18 @@ struct State {
     uint32_t seed = 0;
     std::map<uint32_t, uint64_t> host_draws;  // HostRandom draws so far, per call site
     uint64_t snapshots = 0;
+    // Online. net and endpoint are never destroyed (guest threads may still wait on them at exit); Finish
+    // only closes them.
+    std::unique_ptr<lockstep::Lockstep> net;
+    std::unique_ptr<udp::Endpoint> endpoint;
+    bool recording = false;   // the writer is open: Record, or Online with --record
+    bool peer_left = false;
+    uint64_t long_waits = 0;  // frame waits that passed 250 ms
+    uint32_t desync_frame = 0;  // first frame whose hashes differed; 0 for none
+    // --rng-log pause probe: the last values of 0x5892AC and 0x6C03D4 written to the log (~0 before the first line).
+    uint32_t pause_seen = ~0u;
 };
+const char* ModeName(Mode mode) { return mode == Mode::Record ? "record" : mode == Mode::Replay ? "replay" : "online"; }
 std::atomic<input::Pad (*)(int)> g_live{nullptr};
 // Lets ordinary play read the live devices without taking the session lock.
 std::atomic<bool> g_requested{false};
@@ -118,8 +136,9 @@ std::map<std::string, std::string> Conditions(const fs::path& save_directory) {
     };
 }
 // Recording format 2 adds the session fixes a replay must run under; format 1 had none of them.
-constexpr int kFormat = 2;
-constexpr const char* kRules = "ports2,native60,swapblank,cookie,seedclock,hostrandom";
+// Format 3 adds the session clock: a format 2 recording ran with host clocks and will most likely diverge.
+constexpr int kFormat = 3;
+constexpr const char* kRules = "ports2,native60,swapblank,cookie,seedclock,hostrandom,sessionclock";
 std::string MetadataJson(const std::map<std::string, std::string>& conditions, unsigned hash_every, uint32_t seed) {
     std::string json = "{\"format\":" + std::to_string(kFormat) + ",\"rules\":\"" + kRules + "\",\"hash_every\":" +
         std::to_string(hash_every) + ",\"seed\":" + std::to_string(seed) + ",\"conditions\":{";
@@ -169,6 +188,102 @@ void WriteSnapshot(State& s, const std::string& line) {
     std::fflush(s.report);
     ++s.snapshots;
 }
+// The desync check hashes the regions the earlier determinism measurement used (docs/NETPLAY.md: actor table, RNG
+// table, game counters), not all of memory. Addresses:
+//   0x5CE878 game clock, 0x5CE880 actor table: 16 slots of 0x3238 bytes    (campaign_finishers.cpp: Clock, ActorTable,
+//                                                                          ActorStride, RoomActorSlots)
+//   0x67C250 R250 table of the game's RNG, 250 words                       (title_hooks.cpp: seed routine 0x15A2E0)
+//   0x505970 current room, 0x5ACEBC campaign state, 0x639224 world         (campaign_finishers.cpp: CurrentRoom,
+//                                                                          CampaignState, World)
+//   0x637B20 vertical blank count                                          (title_hooks.cpp)
+//   0x50FFE8, 0x67C650 the R250 index words, 4 bytes each                  ASSUMPTION: not cited anywhere in src/ or
+//                                                                          docs/; taken from the task, to be checked
+//                                                                          against sub_0015A430's disassembly
+//   0x5892AC pause manager state, byte +4 of the object at 0x5892A8, 1 while paused (ASSUMPTION: not cited in src/)
+//   0x6C03D4 the pause state cached by sub_001A0CE0, which draws RNG on a change (ASSUMPTION: not cited in src/,
+//            and one byte wide; a wider slot would add bytes that may legitimately differ)
+struct HashRegion { uint32_t va, size; };
+constexpr HashRegion kHashRegions[] = {
+    {0x5CE878, 4}, {0x5CE880, 16 * 0x3238}, {0x67C250, 250 * 4},
+    {0x505970, 4}, {0x5ACEBC, 4}, {0x639224, 4}, {0x637B20, 4},
+    {0x50FFE8, 4}, {0x67C650, 4}, {0x5892AC, 1}, {0x6C03D4, 1},
+};
+// Chains Xxh64 over every region page by page; an uncommitted page contributes a marker byte, never a read.
+uint64_t GameplayHash() {
+    uint64_t hash = 0;
+    for (const auto& region : kHashRegions) {
+        for (uint32_t va = region.va, end = region.va + region.size; va < end;) {
+            const uint32_t page = va & ~(kHashPage - 1), stop = std::min(end, page + kHashPage);
+            if (mem::IsCommitted(page)) hash = Xxh64(kernel::g_base + va, stop - va, hash);
+            else { const uint8_t absent = 0xFF; hash = Xxh64(&absent, 1, hash); }
+            va = stop;
+        }
+    }
+    return hash;
+}
+// The pause probe (--rng-log): one line "P frame value_5892AC value_6C03D4" (hex bytes) whenever either byte differs
+// from the last line, and one for the first look. Run with the session lock held, at each frame boundary and before
+// each logged draw. A page that is not committed yet reads as FF, as the hash treats it.
+void ProbePause(State& s) {
+    if (!s.rng_log) return;
+    const auto look = [](uint32_t va) -> uint32_t {
+        return mem::IsCommitted(va & ~(kHashPage - 1)) ? kernel::g_base[va] : 0xFFu;
+    };
+    const uint32_t now = look(0x5892AC) << 8 | look(0x6C03D4);
+    if (now == s.pause_seen) return;
+    s.pause_seen = now;
+    std::fprintf(s.rng_log, "P %u %02X %02X\n", s.frame, now >> 8, now & 0xFF);
+}
+uint64_t Mix64(uint64_t x) {  // splitmix64 finaliser
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+// Runs the handshake and starts the network thread. Called without the session lock: the host waits up to 120 s.
+bool Connect(const Settings& settings, const std::map<std::string, std::string>& conditions, State& s, uint32_t& seed, std::string& error) {
+    lockstep::Keys keys = conditions;
+    keys.erase("saves_fingerprint");  // unlocks may differ in a first test: warned about, not refused
+    const auto found = conditions.find("saves_fingerprint");
+    const std::string saves = found == conditions.end() ? std::string() : found->second;
+    const bool host = settings.online == Online::Host;
+    udp::Link link;
+    if (host) {
+        const auto now = uint64_t(std::chrono::system_clock::now().time_since_epoch().count());
+        udp::HostOffer offer;
+        offer.seed = uint32_t(Mix64(now));
+        offer.session = uint32_t(Mix64(now ^ 0x5E55105) >> 8) | 1;
+        offer.delay = uint8_t(std::clamp(settings.delay, lockstep::kMinDelay, lockstep::kMaxDelay));
+        offer.saves = saves;
+        LOGR("netplay: hosting on UDP port %u, waiting up to 120 s for the other player", unsigned(settings.port));
+        if (!udp::HostHandshake(settings.port, offer, keys, 120s, link, error)) return false;
+    } else {
+        lockstep::Hello hello;
+        hello.keys = keys;
+        hello.digest = lockstep::Digest(keys);
+        hello.saves = saves;
+        LOGR("netplay: joining %s:%u, retrying for up to 30 s", settings.address.c_str(), unsigned(settings.port));
+        if (!udp::GuestHandshake(settings.address, settings.port, hello, 30s, link, error)) return false;
+    }
+    if (link.peer_saves != saves) LOGW("netplay: the save folders differ between the two players; unlocks may differ");
+    seed = link.seed;
+    s.net = std::make_unique<lockstep::Lockstep>(host ? 0 : 1, link.delay);
+    s.endpoint = std::make_unique<udp::Endpoint>(*s.net, std::move(link.socket), link.peer, link.session);
+    if (host) s.endpoint->SetAccept(link.accept);
+    s.endpoint->Start();
+    LOGR("netplay: connected as player %d, input delay %u frames, seed %u", host ? 1 : 2, link.delay, seed);
+    return true;
+}
+void ReportDesync(State& s, const lockstep::Mismatch& m) {
+    if (!s.desync_frame) s.desync_frame = m.frame;
+    LOGW("netplay: desync at frame %u: local hash %016" PRIx64 ", remote hash %016" PRIx64, m.frame, m.local, m.remote);
+    if (s.report) {
+        const std::string line = "{\"desync\":true,\"frame\":" + std::to_string(m.frame) + ",\"local\":\"" + Hex64(m.local) +
+            "\",\"remote\":\"" + Hex64(m.remote) + "\"}\n";
+        std::fwrite(line.data(), 1, line.size(), s.report);
+        std::fflush(s.report);
+    }
+}
 std::FILE* OpenWrite(const fs::path& path) {
 #ifdef _WIN32
     return _wfopen(path.c_str(), L"wb");
@@ -180,24 +295,41 @@ void FinishLocked(State& s) {
     if (s.finished || !s.started) return;
     s.finished = true;
     g_active.store(false);
+    session_clock::Stop();  // the process is ending: guest threads that still read the time get the host clock again
     std::string error;
-    if (s.mode == Mode::Record && !s.writer.Finish(error)) LOGE("netplay: %s", error.c_str());
+    if (s.net) s.net->Close();  // wakes a frame boundary that is waiting for the peer
+    if (s.endpoint) s.endpoint->Stop(!s.peer_left);  // BYE, so the peer ends cleanly instead of timing out
+    if (s.net) {
+        // A mismatch found after the last frame boundary has not been reported yet.
+        lockstep::Mismatch mismatch;
+        if (s.net->TakeMismatch(mismatch)) ReportDesync(s, mismatch);
+    }
+    if (s.recording && !s.writer.Finish(error)) LOGE("netplay: %s", error.c_str());
     if (s.rng_log) {
         g_rng_log.store(false);
         std::fclose(s.rng_log);
         s.rng_log = nullptr;
     }
     if (s.report) {
-        const auto recorded = s.mode == Mode::Record ? s.writer.Frames() : s.reader.Frames();
-        const std::string footer = "{\"end\":true,\"mode\":\"" + std::string(s.mode == Mode::Record ? "record" : "replay") +
+        const auto recorded = s.recording ? s.writer.Frames() : s.mode == Mode::Replay ? s.reader.Frames() : 0u;
+        const std::string footer = "{\"end\":true,\"mode\":\"" + std::string(ModeName(s.mode)) +
             "\",\"frames\":" + std::to_string(s.frame) + ",\"recording_frames\":" + std::to_string(recorded) +
             ",\"snapshots\":" + std::to_string(s.snapshots) + ",\"complete\":" +
-            (s.mode == Mode::Record || s.replay_done ? "true" : "false") + "}\n";
+            (s.mode != Mode::Replay || s.replay_done ? "true" : "false") + "}\n";
         std::fwrite(footer.data(), 1, footer.size(), s.report);
         std::fclose(s.report);
         s.report = nullptr;
     }
-    LOGR("netplay: %s finished at frame %u, %" PRIu64 " snapshots", s.mode == Mode::Record ? "recording" : "replay", s.frame, s.snapshots);
+    if (s.mode == Mode::Online) {
+        // "none" with no comparison means the hashes were never checked, not that the games agreed.
+        const uint64_t compared = s.net ? s.net->Compared() : 0;
+        char first[48] = "none";
+        if (s.desync_frame) std::snprintf(first, sizeof(first), "frame %u", s.desync_frame);
+        else if (!compared) std::snprintf(first, sizeof(first), "none (nothing was compared)");
+        LOGR("netplay: online session finished: %u frames played, %" PRIu64 " waits over 250 ms, %" PRIu64
+             " hash comparisons, first desync: %s", s.frame, s.long_waits, compared, first);
+    }
+    LOGR("netplay: %s finished at frame %u, %" PRIu64 " snapshots", s.mode == Mode::Record ? "recording" : s.mode == Mode::Online ? "online session" : "replay", s.frame, s.snapshots);
     logx::Flush();
 }
 }  // namespace
@@ -206,7 +338,8 @@ void Configure(const Settings& settings) {
     auto& s = S();
     std::lock_guard guard(s.lock);
     s.settings = settings;
-    s.mode = !settings.record.empty() ? Mode::Record : !settings.replay.empty() ? Mode::Replay : Mode::Off;
+    s.mode = settings.online != Online::Off ? Mode::Online : !settings.record.empty() ? Mode::Record :
+        !settings.replay.empty() ? Mode::Replay : Mode::Off;
     g_requested.store(s.mode != Mode::Off);
 }
 void SetLiveSource(input::Pad (*live)(int)) { g_live.store(live); }
@@ -218,7 +351,10 @@ bool LoggingRandom() { return g_rng_log.load(std::memory_order_relaxed); }
 void LogRandomDraw(uint32_t caller, uint32_t thread) {
     auto& s = S();
     std::lock_guard guard(s.lock);
-    if (s.rng_log) std::fprintf(s.rng_log, "%u %08X %X\n", s.frame, caller, thread);
+    if (s.rng_log) {
+        ProbePause(s);  // a change since the last look is listed before the draw it may cause
+        std::fprintf(s.rng_log, "%u %08X %X\n", s.frame, caller, thread);
+    }
 }
 uint32_t HostRandom(uint32_t site) {
     auto& s = S();
@@ -235,10 +371,32 @@ uint32_t HostRandom(uint32_t site) {
 
 bool Start(const fs::path& save_directory, std::string& error) {
     auto& s = S();
-    std::lock_guard guard(s.lock);
-    if (s.mode == Mode::Off || s.started) return true;
+    Settings settings;
+    {
+        std::lock_guard guard(s.lock);
+        if (s.mode == Mode::Off || s.started) return true;
+        settings = s.settings;
+    }
     const auto conditions = Conditions(save_directory);
-    if (s.mode == Mode::Record) {
+    // The handshake can take minutes: it runs before the lock, so a poller is not stalled meanwhile.
+    uint32_t online_seed = 0;
+    if (settings.online != Online::Off && !Connect(settings, conditions, s, online_seed, error)) return false;
+    std::lock_guard guard(s.lock);
+    if (s.started) return true;
+    if (s.mode == Mode::Online) {
+        s.hash_every = settings.hash_every ? settings.hash_every : kDefaultHashEvery;
+        s.seed = online_seed;
+        if (!settings.input_script.empty()) {
+            std::ifstream in(settings.input_script);
+            if (!in) { error = "cannot read the input script"; return false; }
+            if (!ParseInputScript(in, s.script, error)) return false;
+            s.scripted = true;
+        }
+        if (!settings.record.empty()) {
+            if (!s.writer.Open(settings.record, MetadataJson(conditions, s.hash_every, s.seed), error)) return false;
+            s.recording = true;
+        }
+    } else if (s.mode == Mode::Record) {
         if (!s.settings.input_script.empty()) {
             std::ifstream in(s.settings.input_script);
             if (!in) { error = "cannot read the input script"; return false; }
@@ -248,6 +406,7 @@ bool Start(const fs::path& save_directory, std::string& error) {
         s.hash_every = s.settings.hash_every;
         s.seed = s.settings.seed;
         if (!s.writer.Open(s.settings.record, MetadataJson(conditions, s.hash_every, s.seed), error)) return false;
+        s.recording = true;
     } else {
         if (!s.reader.Open(s.settings.replay, error)) return false;
         mods::Json meta;
@@ -274,7 +433,7 @@ bool Start(const fs::path& save_directory, std::string& error) {
     if (!s.settings.hash_out.empty()) {
         s.report = OpenWrite(s.settings.hash_out);
         if (!s.report) { error = "cannot create the hash report"; return false; }
-        const std::string head = "{\"format\":1,\"mode\":\"" + std::string(s.mode == Mode::Record ? "record" : "replay") +
+        const std::string head = "{\"format\":1,\"mode\":\"" + std::string(ModeName(s.mode)) +
             "\",\"hash_every\":" + std::to_string(s.hash_every) + ",\"block\":" + std::to_string(kHashBlock) + "}\n";
         std::fwrite(head.data(), 1, head.size(), s.report);
     }
@@ -284,7 +443,10 @@ bool Start(const fs::path& save_directory, std::string& error) {
         g_rng_log.store(true);
     }
     FrameSample first{};
-    if (s.mode == Mode::Record) {
+    if (s.mode == Mode::Online) {
+        s.net->Merged(0, first);  // frames below the delay are neutral for both players
+        if (s.recording && !s.writer.Append(first)) { error = "cannot write the first frame"; return false; }
+    } else if (s.mode == Mode::Record) {
         first = s.scripted ? s.script.At(0) : LiveSample(Live());
         if (!s.writer.Append(first)) { error = "cannot write the first frame"; return false; }
     } else {
@@ -293,9 +455,12 @@ bool Start(const fs::path& save_directory, std::string& error) {
     s.inputs.Publish(0, first);
     s.started = true;
     g_seed.store(s.seed);
+    // The guest's clocks follow the frame count from here on. Frame 0 is the date GetSystemTime reports (title_hooks.cpp:
+    // 1 January 2005 plus the seed in milliseconds), so the two agree.
+    session_clock::Start(session_clock::kDefaultBase + uint64_t(s.seed) * 10000);
     g_active.store(true);
     std::atexit([] { Finish(); });
-    LOGR("netplay: %s started (hash every %u frames, seed %u)", s.mode == Mode::Record ? "recording" : "replay", s.hash_every, s.seed);
+    LOGR("netplay: %s started (hash every %u frames, seed %u)", s.mode == Mode::Record ? "recording" : s.mode == Mode::Online ? "online session" : "replay", s.hash_every, s.seed);
     return true;
 }
 
@@ -310,15 +475,74 @@ input::Pad Poll(int port) {
     return s.inputs.Pad(port);
 }
 
+namespace {
+enum class Step { Continue, Finished, PeerLeft, PeerLost };
+// The online part of a frame boundary, with the session lock held on entry and on return; it is released while
+// the state is hashed and while waiting for the peer, so pollers and hooks are not stalled.
+Step OnlineStep(State& s, std::unique_lock<std::mutex>& guard, uint32_t boundary, uint32_t frame) {
+    auto& net = *s.net;
+    const bool slow = net.Slow(boundary);
+    if (s.hash_every && frame % s.hash_every == 0) {
+        guard.unlock();
+        const auto hash = GameplayHash();
+        guard.lock();
+        if (s.finished) return Step::Finished;
+        net.SetHash(frame, hash);
+    }
+    // The pad of this PC is the live port 0, or the script's port 0 column; it plays the local player's port and runs
+    // delay frames late.
+    PadSample local = s.scripted ? s.script.At(boundary)[0] : FromPad(Live()(0));
+    local.connected = 1;
+    net.AddLocal(boundary, local);
+    s.endpoint->Kick();
+    guard.unlock();
+    if (slow) std::this_thread::sleep_for(1ms);  // ahead of the peer's ack on average: let it catch up
+    FrameSample merged{};
+    bool warned = false;
+    lockstep::Wait result;
+    for (;;) {
+        result = net.WaitFor(frame, merged, 250ms);
+        if (result != lockstep::Wait::Timeout) break;
+        if (!warned) {
+            warned = true;
+            LOGW("netplay: waiting more than 250 ms for the other player's input of frame %u", frame);
+        }
+        if (net.SinceHeard() > 10s) break;
+    }
+    guard.lock();
+    if (warned) ++s.long_waits;
+    if (s.finished) return Step::Finished;
+    lockstep::Mismatch mismatch;
+    if (net.TakeMismatch(mismatch)) ReportDesync(s, mismatch);
+    if (result == lockstep::Wait::Ready) {
+        if (s.recording && !s.writer.Append(merged)) LOGE("netplay: cannot write frame %u", frame);
+        s.inputs.Publish(frame, merged);
+        return Step::Continue;
+    }
+    if (result == lockstep::Wait::Closed) {
+        LOGR("netplay: the other player left at frame %u", frame);
+        s.peer_left = true;
+        return Step::PeerLeft;
+    }
+    LOGE("netplay: no answer from the other player for 10 s at frame %u; ending the session", frame);
+    return Step::PeerLost;
+}
+}  // namespace
+
 void FrameBoundary() {
     auto& s = S();
     bool exit = false;
+    int exit_code = 0;
     uint32_t frame = 0;
     {
         std::unique_lock guard(s.lock);
         if (!s.started || s.finished) return;
+        const uint32_t boundary = s.frame;  // the frame that just ended
         frame = ++s.frame;
-        if (s.rng_log) std::fflush(s.rng_log);
+        if (s.rng_log) {
+            ProbePause(s);  // the state the new frame starts with
+            std::fflush(s.rng_log);
+        }
         if (s.report && s.hash_every && frame % s.hash_every == 0) {
             // Hash without the lock, so pollers and hooks are not stalled; the report may close meanwhile.
             guard.unlock();
@@ -328,7 +552,21 @@ void FrameBoundary() {
             if (s.report) WriteSnapshot(s, line);
         }
         FrameSample next{};
-        if (s.mode == Mode::Record && s.scripted && s.script.end && s.frame >= s.script.end) {
+        if (s.mode == Mode::Online) {
+            switch (OnlineStep(s, guard, boundary, frame)) {
+            case Step::Continue: break;
+            case Step::Finished: return;
+            case Step::PeerLeft:
+                s.exit_requested = exit = true;
+                FinishLocked(s);
+                break;
+            case Step::PeerLost:
+                s.exit_requested = exit = true;
+                exit_code = kPeerLost;
+                FinishLocked(s);
+                break;
+            }
+        } else if (s.mode == Mode::Record && s.scripted && s.script.end && s.frame >= s.script.end) {
             // The script's end line: the recording holds frames 0 to end-1, as a replay of it will.
             // The hash report can still hold a snapshot at frame `end` (taken above), whose input was never recorded.
             s.exit_requested = exit = true;
@@ -346,8 +584,15 @@ void FrameBoundary() {
             s.exit_requested = exit = true;
             FinishLocked(s);
         }
+        // The new frame's sample is published, so its time starts now (this also writes the kernel's time cells).
+        if (!exit) session_clock::SetFrame(frame);
     }
     if (exit) {
+        if (exit_code) {
+            std::fprintf(stderr, "netplay: the other player stopped responding\n");
+            logx::Flush();
+            std::exit(exit_code);
+        }
         if (!RequestExit()) std::exit(0);
         return;
     }

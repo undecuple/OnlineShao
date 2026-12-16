@@ -9,6 +9,44 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
+def adapt_session_clock(text, replace_once):
+    """The kernel's time sources follow the netplay session clock (src/netplay/session_clock.h) during a session.
+
+    Only the reported time changes. KeDelayExecutionThread, the timers and the DPC threads keep sleeping on the host
+    clock (Now100ns() in objects.cpp is left alone): a sleep's length is not visible to the guest except through the
+    time sources adapted here.
+    """
+    text = '#include "netplay/session_clock.h"\n' + text
+    # The millisecond host thread must not overwrite the cells; a session writes them at each frame boundary.
+    text = replace_once(text,
+        '            W32(g_tick_count_va, uint32_t(ms));\n'
+        '            PutSystemTime(DataAddress(120), InterruptTime());\n'
+        '            PutSystemTime(DataAddress(154), uint64_t(Now100ns()));\n',
+        '            if (!openshao::netplay::session_clock::ClockActive()) {\n'
+        '                W32(g_tick_count_va, uint32_t(ms));\n'
+        '                PutSystemTime(DataAddress(120), InterruptTime());\n'
+        '                PutSystemTime(DataAddress(154), uint64_t(Now100ns()));\n'
+        '            }\n')
+    text = replace_once(text, '    // the start of the clock\n',
+        '    openshao::netplay::session_clock::SetCellWriter([](const openshao::netplay::session_clock::Cells& cells) {\n'
+        '        W32(g_tick_count_va, cells.tick_ms);\n'
+        '        PutSystemTime(DataAddress(120), cells.interrupt);\n'
+        '        PutSystemTime(DataAddress(154), cells.system);\n'
+        '    });\n'
+        '    // the start of the clock\n')
+    text = replace_once(text, '    uint64_t t = InterruptTime();\n',
+        '    uint64_t t = openshao::netplay::session_clock::ClockActive() ? openshao::netplay::session_clock::Elapsed100ns() : InterruptTime();\n')
+    text = replace_once(text, '    W64(a[0], uint64_t(Now100ns()));\n',
+        '    W64(a[0], openshao::netplay::session_clock::ClockActive() ? openshao::netplay::session_clock::Now100ns() : uint64_t(Now100ns()));\n')
+    text = replace_once(text, '    if (a[1]) W64(a[1], uint64_t(Now100ns()));\n',
+        '    if (a[1]) W64(a[1], openshao::netplay::session_clock::ClockActive() ? openshao::netplay::session_clock::Now100ns() : uint64_t(Now100ns()));\n')
+    text = replace_once(text,
+        '    uint64_t v = ns / 1000000000ull * kPerfFrequency + ns % 1000000000ull * kPerfFrequency / 1000000000ull;\n',
+        '    uint64_t v = ns / 1000000000ull * kPerfFrequency + ns % 1000000000ull * kPerfFrequency / 1000000000ull;\n'
+        '    if (openshao::netplay::session_clock::ClockActive()) v = openshao::netplay::session_clock::PerformanceCounter();\n')
+    return text
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", required=True, type=Path)
@@ -18,7 +56,16 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     from prepare_static_runtime import adapt_dispatch
     dispatch = (args.sdk / "runtime/cpu/dispatch.cpp").read_text(encoding="utf-8")
-    (args.out / "dispatch.cpp").write_text(adapt_dispatch(dispatch, replace_once), encoding="utf-8")
+    dispatch = adapt_dispatch(dispatch, replace_once)
+    # Netplay session clock (src/netplay/session_clock.h): in a session the time stamp counter follows the frame count.
+    dispatch = '#include "netplay/session_clock.h"\n' + dispatch
+    dispatch = replace_once(dispatch, 'uint64_t x86_rdtsc() {\n    using namespace std::chrono;\n',
+        'uint64_t x86_rdtsc() {\n'
+        '    if (openshao::netplay::session_clock::ClockActive()) return openshao::netplay::session_clock::Tsc();\n'
+        '    using namespace std::chrono;\n')
+    (args.out / "dispatch.cpp").write_text(dispatch, encoding="utf-8")
+    krnl = (args.sdk / "runtime/kernel/xboxkrnl.cpp").read_text(encoding="utf-8")
+    (args.out / "xboxkrnl.cpp").write_text(adapt_session_clock(krnl, replace_once), encoding="utf-8")
     log = (args.sdk / "runtime/core/log.cpp").read_text(encoding="utf-8")
     log = '#include "diagnostic_privacy.h"\n' + log
     log = replace_once(log, '    va_end(ap);', '    va_end(ap);\n    const auto safe = openshao::privacy::Redact(msg);')
@@ -549,6 +596,12 @@ uint32_t OpenOnDisc(''')
     d3d = '#include "netplay/session.h"\n' + d3d
     d3d = replace_once(d3d, '    SetDev(kDevSwapCount, n);\n    return n;',
         '    SetDev(kDevSwapCount, n);\n    openshao::netplay::session::FrameBoundary();\n    return n;')
+    # Netplay session clock: the scanline follows the thread's step through the frame, not the host clock.
+    d3d = '#include "netplay/session_clock.h"\n' + d3d
+    d3d = replace_once(d3d, '    uint32_t line = uint32_t(into_frame * lines / kFrameMicroseconds);\n',
+        '    if (openshao::netplay::session_clock::ClockActive())\n'
+        '        into_frame = int64_t(openshao::netplay::session_clock::FrameStep100ns() / 10);  // 0 to 16666 us\n'
+        '    uint32_t line = uint32_t(into_frame * lines / kFrameMicroseconds);\n')
     (args.out / "d3d8.cpp").write_text(d3d, encoding="utf-8")
     backend = (args.sdk / "runtime/gpu/d3d12.cpp").read_text(encoding="utf-8")
     from prepare_depth_compat import adapt_backend as adapt_depth

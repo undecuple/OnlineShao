@@ -570,5 +570,16 @@ int main() {
     Check(native_actions == 1, "the campaign hooks do not change Survival");
     Frame();
     Check(!PauseLocked(), "Survival never locks pause");
+    // In a netplay session the 500 ms lease counts frames (30 of them), not wall time.
+    namespace sc = openshao::netplay::session_clock;
+    sc::Start(sc::kDefaultBase);
+    pause_lock_until.store(PauseLockNow() + 500, std::memory_order_relaxed);
+    Check(PauseLocked(), "a fresh lease locks pause in a session");
+    sc::SetFrame(29);
+    Check(PauseLocked(), "the lease holds for 29 frames");
+    sc::SetFrame(30);
+    Check(!PauseLocked(), "the lease lapses after 30 frames, whatever the wall time");
+    sc::Stop();
+    pause_lock_until.store(0, std::memory_order_relaxed);
     return failed != 0;
 }

@@ -35,6 +35,9 @@ struct Options {
     std::filesystem::path record, replay, hash_out, rng_log, input_script; // netplay determinism sessions
     unsigned hash_every = 0;
     uint32_t seed = 0;
+    // LAN lockstep (--netplay-host PORT | --netplay-join ADDRESS:PORT); 0 or empty when not given
+    unsigned net_host_port = 0, net_join_port = 0, net_delay = 0;
+    std::string net_join_address;
 };
 extern Options options;
 // Exit code of a start that found another OpenShao using the same data folder.

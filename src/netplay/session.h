@@ -7,15 +7,24 @@
 // Recording, replay and state hashes: the deterministic base of online play.
 // While a session is active, every input::Poll returns the fixed sample of the current frame.
 namespace openshao::netplay::session {
+// Online: this side hosts (player 1, game port 0) or joins (player 2, game port 1) a two-player lockstep session.
+enum class Online { Off, Host, Join };
 struct Settings {
     std::filesystem::path record, replay, hash_out;
-    unsigned hash_every = 0;  // 0 keeps the recording's cadence during replay
+    unsigned hash_every = 0;  // 0 keeps the recording's cadence during replay; online, 0 means kDefaultHashEvery
     uint32_t seed = 0;        // boot RNG seed of a recording; a replay takes the recording's
     std::filesystem::path rng_log;  // one line per game RNG draw: frame, caller, guest thread
     std::filesystem::path input_script;  // a recording takes its input from this script, not the devices
+    Online online = Online::Off;
+    std::string address;      // Join: the host's IPv4 address or name
+    uint16_t port = 0;        // Host: the UDP port to listen on; Join: the host's port
+    unsigned delay = 2;       // Host: input delay in frames, 1 to 8 (the guest takes the host's)
 };
 // Exit code when the replay conditions or the recording do not match.
 inline constexpr int kMismatch = 60;
+// Exit code when the peer stopped answering during an online session.
+inline constexpr int kPeerLost = 61;
+inline constexpr unsigned kDefaultHashEvery = 60;  // online desync check cadence when --hash-every is not given
 void Configure(const Settings& settings);
 // The live device poll that recording samples; set once by the controller layer.
 void SetLiveSource(input::Pad (*live)(int));
