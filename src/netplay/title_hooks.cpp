@@ -3,12 +3,16 @@
 #include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
 #include "netplay/session.h"
+#include <mutex>
 
 namespace openshao::netplay::title {
 namespace {
 // The vertical blank callback the title registers with D3DDevice_SetVerticalBlankCallback.
 constexpr uint32_t VBlankCallback = 0x119030;
 uint32_t blank_info = 0;
+// Guest threads finishing a Swap together share blank_info and the blank count, so they take turns.
+// Recursive: the callback runs guest code that must not deadlock on its own thread.
+std::recursive_mutex blank_lock;
 thread_local bool swap_blank = false;
 }  // namespace
 
@@ -16,6 +20,7 @@ thread_local bool swap_blank = false;
 // (0x637B20), and loading loops draw only when that count changes, so the number of loading frames
 // followed the host clock. In a session the callback runs once per Swap on the guest thread instead.
 void SwapBlank(uint32_t frame) {
+    std::lock_guard guard(blank_lock);
     if (!blank_info) blank_info = mem::AllocSystem(12);
     // Blank count, swaps shown, 1 when this blank showed a swap: the values the SDK thread passes.
     kernel::W32(blank_info, frame);
