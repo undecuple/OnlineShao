@@ -11,14 +11,14 @@ set(OPENSHAO_IMGUI_CORE
 set(OPENSHAO_SHARED_SOURCES
     src/host.cpp src/keyboard.cpp src/game_info.cpp src/game_files.cpp src/runtime_paths.cpp
     src/game_setup.cpp src/game_import.cpp src/save_storage.cpp src/performance_overlay.cpp
-    src/voice_language.cpp src/scorpion_voice.cpp src/scorpion_preview_audio.cpp src/scorpion_preview_adx.cpp src/scorpion_preview_mix.cpp src/controller.cpp src/launcher.cpp src/launcher_text.cpp src/launcher_art.cpp src/updater.cpp "${OPENSHAO_LAUNCHER_FONTS}" src/launcher_settings.cpp src/game_preferences.cpp src/brightness.cpp
+    src/voice_language.cpp src/scorpion_voice.cpp src/scorpion_preview_audio.cpp src/scorpion_preview_adx.cpp src/scorpion_preview_mix.cpp src/controller.cpp src/launcher.cpp src/launcher_text.cpp src/launcher_art.cpp src/updater.cpp "${OPENSHAO_LAUNCHER_FONTS}" src/launcher_settings.cpp src/launcher_online.cpp src/game_preferences.cpp src/brightness.cpp
     src/menu_text.cpp src/menu_renderer.cpp src/system_text.cpp
     src/model_instances.cpp src/audio_load_wait.cpp src/shadow_light.cpp
     src/recomp_settings_model.cpp src/recomp_settings.cpp src/native_frames.cpp src/frame_rate.cpp src/camera_angle.cpp src/photo_mode.cpp src/restart.cpp src/restart_process.cpp src/restart_boot.cpp
     src/mouse_state.cpp src/raster_compat.cpp src/pipeline_precompile.cpp src/pipeline_room.cpp src/pipeline_assets.cpp src/ed_nexus.cpp src/ed_nexus_progress.cpp src/dialogue_restore.cpp src/pause_recomp.cpp src/versus_input.cpp src/strip_orientation.cpp src/strip_orientation_hooks.cpp src/survival5_recovery_hooks.cpp src/aspect_ratio.cpp src/aspect_hooks.cpp src/kontent_menu.cpp src/difficulty.cpp src/difficulty_progress.cpp src/save_pages.cpp src/save_pages_book.cpp src/audio_flags.cpp src/audio_options.cpp
     src/survival_mode.cpp src/fighter_selection.cpp src/survival_session.cpp src/survival_levels.cpp src/survival_unlock.cpp src/campaign_moves_database.cpp src/campaign_moves.cpp
     src/campaign_finishers.cpp src/fighter_proportions.cpp
-    src/netplay/recording.cpp src/netplay/state_hash.cpp src/netplay/state_dump.cpp src/netplay/session.cpp src/netplay/title_hooks.cpp src/netplay/input_script.cpp src/netplay/lockstep.cpp src/netplay/udp.cpp src/netplay/session_clock.cpp src/netplay/server_turnstile.cpp src/netplay/guest_scheduler.cpp src/netplay/guest_run.cpp src/netplay/rendezvous.cpp src/netplay/psnr/psnr.c
+    src/netplay/recording.cpp src/netplay/state_hash.cpp src/netplay/state_dump.cpp src/netplay/session.cpp src/netplay/title_hooks.cpp src/netplay/input_script.cpp src/netplay/lockstep.cpp src/netplay/udp.cpp src/netplay/session_clock.cpp src/netplay/server_turnstile.cpp src/netplay/guest_scheduler.cpp src/netplay/guest_run.cpp src/netplay/rendezvous.cpp src/netplay/online.cpp src/netplay/psnr/psnr.c
     src/language_pack.cpp src/language_archive.cpp src/language_credits.cpp src/virtual_file.cpp src/mods/runtime.cpp)
 
 # Vulkan: pinned headers and glslang HLSL; the loader is opened through SDL at run time.

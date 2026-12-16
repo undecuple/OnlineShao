@@ -6,8 +6,11 @@
 #include "netplay/rendezvous.h"
 #include <algorithm>
 #include <cinttypes>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <random>
+#include <thread>
 #include <utility>
 #include "core/log.h"
 
@@ -57,7 +60,21 @@ bool SendOn(udp::Socket& socket, const udp::Transport& relay, bool wrapped, cons
 }
 }  // namespace
 
-bool Resolve(const std::string& server_arg, uint32_t room_arg, bool host, bool relay_only, Config& out, std::string& error) {
+int ParseRoom(const char* text, uint64_t& room) {
+    if (!text || !*text) return 0;
+    if (*text == '0') return -1;  // also "0" itself
+    uint64_t value = 0;
+    for (const char* p = text; *p; ++p) {
+        if (*p < '0' || *p > '9') return -1;
+        const uint64_t digit = uint64_t(*p - '0');
+        if (value > (kMaxRoom - digit) / 10) return -1;
+        value = value * 10 + digit;
+    }
+    room = value;
+    return 1;
+}
+
+bool Resolve(const std::string& server_arg, uint64_t room_arg, bool host, bool relay_only, Config& out, std::string& error) {
     out = Config{};
     char name_host[PSNR_HOST_MAX + 1] = {};
     uint16_t port = 0;
@@ -82,7 +99,7 @@ bool Resolve(const std::string& server_arg, uint32_t room_arg, bool host, bool r
     if (!host) {
         out.room = room_arg;
         if (!out.room) {
-            const int found_room = psnr_env_room(&out.room);
+            const int found_room = ParseRoom(std::getenv("PSNR_ROOM"), out.room);
             if (found_room < 0) { error = "PSNR_ROOM is not a room number"; return false; }
         }
         if (!out.room) { error = "no room to join: give --netplay-room ROOM or set PSNR_ROOM"; return false; }
@@ -195,6 +212,8 @@ Result GuestHello(udp::Socket& socket, const GuestPlan& plan, const lockstep::He
 Rendezvous::~Rendezvous() { Leave(); }
 
 void Rendezvous::Leave() {
+    StopKeepAlive();
+    socket_.reset();
     if (!client_) return;
     if (room_ && !lost_) {
         uint8_t body[8];
@@ -244,6 +263,7 @@ bool Rendezvous::Pump(Peer* peer) {
 
 bool Rendezvous::Service(udp::Socket& socket, Peer* peer) {
     if (!Pump(peer)) return false;  // also sends the heartbeat when one is due
+    rtt_.store(psnr_rtt_ms(client_));
     const auto now = Clock::now();
     if (now >= next_probe_) {
         uint8_t packet[PSNR_UDP_PROBE_LEN];
@@ -373,21 +393,40 @@ bool Rendezvous::Run(const Config& config, bool host, uint16_t local_port, const
 
 bool Rendezvous::RunSetup(const Config& config, bool host, uint16_t local_port, const udp::HostOffer& offer, const lockstep::Keys& keys,
                           const lockstep::Hello& hello, udp::Link& link, udp::Transport& transport, Failure& failure, std::string& error) {
-    auto socket = std::make_unique<udp::Socket>();
-    if (!socket->Bind(host ? local_port : 0, error)) return false;
-    if (!Connect(config, *socket, failure, error)) return false;
+    std::unique_ptr<udp::Socket> socket;
+    if (matched_) {  // the launcher's Match did the connection, the probe, the key and the room
+        StopKeepAlive();
+        socket = std::move(socket_);
+        if (!socket || !client_) { failure = Failure::Server; error = "the connection to the re-psn server was closed before the game started"; return false; }
+        if (host != matched_host_) { error = "the match was made for the other role"; return false; }
+    } else {
+        socket = std::make_unique<udp::Socket>();
+        if (!socket->Bind(host ? local_port : 0, error)) return false;
+        if (!Connect(config, *socket, failure, error)) return false;
+        // The room options of the command line send the compatibility key too, so a room only ever holds players of one build.
+        const auto key = online::CompatKey(keys);
+        const int accepted = psnr_set_compat_key(client_, key.c_str(), int(kRequestWait.count()));
+        if (accepted != 0) {
+            failure = Failure::Server;
+            error = accepted == PSNR_E_BAD_REQUEST ? "the re-psn server " + label_ + " does not support compatibility keys" :
+                    "cannot set the compatibility key on the re-psn server " + label_ + " (" + std::to_string(accepted) + ")";
+            return false;
+        }
+    }
     const bool relay_available = psnr_relay_available(client_) != 0;
     if (config.relay_only && !relay_available) {
         failure = Failure::Relay;
         error = "--netplay-relay: the re-psn server " + label_ + " offers no relay";
         return false;
     }
-    if (!ProbeServer(*socket)) {
-        failure = Failure::Server;
-        error = "the re-psn server " + label_ + " did not answer the UDP probe on port " + std::to_string(server_.port);
-        return false;
+    if (!matched_) {
+        if (!ProbeServer(*socket)) {
+            failure = Failure::Server;
+            error = "the re-psn server " + label_ + " did not answer the UDP probe on port " + std::to_string(server_.port);
+            return false;
+        }
+        if (!EnterRoom(config, host, failure, error)) return false;
     }
-    if (!EnterRoom(config, host, failure, error)) return false;
     udp::Transport relay;
     if (relay_available) relay = RelayTransport(client_, &peer_, server_);
     relay.via = server_;
@@ -410,7 +449,7 @@ bool Rendezvous::RunSetup(const Config& config, bool host, uint16_t local_port, 
         plan.service = service;
         result = HostWait(*socket, plan, offer, keys, kHostWait, link, relayed, error);
     } else {
-        LOGR("netplay: joined room %u on %s, retrying for up to 30 s", config.room, label_.c_str());
+        LOGR("netplay: joined room %llu on %s, retrying for up to 30 s", (unsigned long long)config.room, label_.c_str());
         GuestPlan plan;
         plan.peer = peer_;
         plan.relay = relay;
@@ -435,5 +474,343 @@ bool Rendezvous::RunSetup(const Config& config, bool host, uint16_t local_port, 
     if (relayed) LOGR("netplay: connected through the re-psn relay");
     else LOGR("netplay: connected direct to %s", link.peer.ToString().c_str());
     return true;
+}
+
+namespace {
+constexpr milliseconds kLobbyWait{600000};  // Quick play and a private room wait this long for another player
+constexpr milliseconds kRescanEvery{5000};  // a waiting Quick play host looks for an older room this often
+bool Cancelled(const MatchHooks& hooks) { return hooks.cancelled && hooks.cancelled(); }
+bool Fail(MatchResult& result, MatchError error, const std::string& detail) {
+    result.error = error;
+    result.detail = detail;
+    return false;
+}
+uint32_t ErrorCode(const psnr_msg& reply) { return reply.len >= 4 ? psnr_get32(reply.data) : 0; }
+}  // namespace
+
+bool ResolveServer(const std::string& server_text, Config& out, std::string& error) {
+    out = Config{};
+    char name_host[PSNR_HOST_MAX + 1] = {};
+    uint16_t port = 0;
+    int found = server_text.empty() ? psnr_env_server(name_host, sizeof(name_host), &port)
+                                    : psnr_server_parse(server_text.c_str(), name_host, sizeof(name_host), &port);
+    if (found == 0) found = psnr_server_parse(online::kDefaultServer, name_host, sizeof(name_host), &port);
+    if (found <= 0) { error = "the server must be HOST or HOST:PORT"; return false; }
+    out.enabled = true;
+    out.host = name_host;
+    out.port = port;
+    char title[PSNR_TITLE_ID_LEN + 1] = {};
+    const int found_title = psnr_env_title(title);
+    if (found_title < 0) { error = "PSNR_TITLE is not a title ID such as NPWR00860_00"; return false; }
+    out.title = found_title == 1 ? title : kProvisionalTitle;
+    const char* named = std::getenv("PSNR_NAME");
+    if (named && *named) out.name = named;
+    else {
+        std::random_device device;
+        char random_name[16];
+        std::snprintf(random_name, sizeof(random_name), "shao%06u", unsigned(device() % 1000000u));
+        out.name = random_name;
+    }
+    if (!ValidName(out.name)) { error = "PSNR_NAME must be 3 to 16 of A-Z a-z 0-9 _ -, starting with a letter"; return false; }
+    return true;
+}
+
+bool Rendezvous::Match(const Config& config, const MatchRequest& request, const MatchHooks& hooks, MatchResult& result) {
+    result = MatchResult{};
+    if (MatchSetup(config, request, hooks, result)) {
+        matched_ = true;
+        result.room = room_;
+        StartKeepAlive();
+        return true;
+    }
+    Leave();
+    if (result.error == MatchError::None) result.error = MatchError::Other;
+    return false;
+}
+
+bool Rendezvous::MatchSetup(const Config& config, const MatchRequest& request, const MatchHooks& hooks, MatchResult& result) {
+    if (hooks.phase) hooks.phase(MatchPhase::Connecting);
+    if (Cancelled(hooks)) return Fail(result, MatchError::Cancelled, "cancelled");
+    socket_ = std::make_unique<udp::Socket>();
+    std::string error;
+    if (!socket_->Bind(0, error)) return Fail(result, MatchError::Other, error);
+    Failure failure = Failure::Other;
+    if (!Connect(config, *socket_, failure, error))
+        return Fail(result, failure == Failure::Title ? MatchError::Title : failure == Failure::Other ? MatchError::Name : MatchError::Server, error);
+    relay_available_ = psnr_relay_available(client_) != 0;
+    // The key comes before any room request: a room only holds players of one build, settings and cache.
+    const int key = psnr_set_compat_key(client_, request.compat_key.c_str(), int(kRequestWait.count()));
+    if (key == PSNR_E_BAD_REQUEST) return Fail(result, MatchError::NoKeys, "the server does not support compatibility keys");
+    if (key != 0) return Fail(result, MatchError::Server, "SET_COMPAT_KEY failed (" + std::to_string(key) + ")");
+    if (Cancelled(hooks)) return Fail(result, MatchError::Cancelled, "cancelled");
+    if (!ProbeServer(*socket_)) return Fail(result, MatchError::Server, "no answer to the UDP probe on port " + std::to_string(server_.port));
+    if (hooks.link) hooks.link(ServerRttMs(), relay_available_);
+    if (hooks.phase) hooks.phase(MatchPhase::Searching);
+
+    if (request.mode == MatchMode::Join) {
+        uint8_t body[10] = {};  // code or room, then empty member data
+        online::JoinOutcome outcome;
+        if (!request.code.empty()) {
+            if (request.code.size() != online::kCodeLength) return Fail(result, MatchError::BadCode, "the code is not 8 symbols");
+            std::memcpy(body, request.code.data(), online::kCodeLength);
+            outcome = TryJoin(PSNR_JOIN_BY_CODE, body, sizeof(body), result);
+        } else {
+            psnr_put64(body, request.room);
+            outcome = TryJoin(PSNR_JOIN_ROOM, body, sizeof(body), result);
+        }
+        if (outcome != online::JoinOutcome::Joined) return false;  // TryJoin said why
+        matched_host_ = false;
+        result.host = false;
+        return true;
+    }
+    if (request.mode == MatchMode::Host) {
+        if (!CreateRoom(result) || !MakePrivate(result)) return false;
+        matched_host_ = true;
+        result.host = true;
+        if (hooks.hosting) hooks.hosting(result.code);
+        if (hooks.phase) hooks.phase(MatchPhase::Waiting);
+        return AwaitPeer(hooks, false, result);
+    }
+
+    // Quick play: the oldest joinable room, else a public room of our own.
+    std::vector<online::RoomEntry> rooms;
+    if (!SearchRooms(rooms, result)) return false;
+    const auto choice = online::DecideQuickPlay(rooms, [&](uint64_t id) {
+        if (Cancelled(hooks)) return online::JoinOutcome::Lost;
+        uint8_t body[10] = {};
+        psnr_put64(body, id);
+        return TryJoin(PSNR_JOIN_ROOM, body, sizeof(body), result);
+    });
+    if (choice.lost) {
+        if (Cancelled(hooks)) return Fail(result, MatchError::Cancelled, "cancelled");
+        if (result.error == MatchError::None) result.error = MatchError::Server;
+        return false;
+    }
+    result.error = MatchError::None;
+    result.detail.clear();
+    if (choice.joined) {
+        matched_host_ = false;
+        result.host = false;
+        return true;
+    }
+    if (!CreateRoom(result)) return false;
+    matched_host_ = true;
+    result.host = true;
+    if (hooks.phase) hooks.phase(MatchPhase::Waiting);
+    return AwaitPeer(hooks, true, result);
+}
+
+bool Rendezvous::SearchRooms(std::vector<online::RoomEntry>& rooms, MatchResult& result) {
+    uint8_t body[4];
+    psnr_put16(body, 0);       // start
+    psnr_put16(body + 2, 64);  // max: the oldest 64 public rooms of this key
+    psnr_msg reply{};
+    const int r = psnr_call(client_, PSNR_SEARCH_ROOMS, body, sizeof(body), &reply, int(kRequestWait.count()));
+    if (r < 0) { Lost(); return Fail(result, MatchError::Server, "the connection to the re-psn server was lost"); }
+    if (r == 0) return Fail(result, MatchError::Server, "the re-psn server did not answer SEARCH_ROOMS");
+    if (reply.type == PSNR_ERROR) {
+        const uint32_t code = ErrorCode(reply);
+        psnr_msg_free(&reply);
+        return Fail(result, MatchError::Other, "SEARCH_ROOMS failed (error " + std::to_string(code) + ")");
+    }
+    psnr_cursor cursor{};
+    uint16_t total = 0;
+    if (!psnr_room_list_parse(&reply, &cursor, &total)) {
+        psnr_msg_free(&reply);
+        return Fail(result, MatchError::Server, "the re-psn server sent a room list that cannot be read");
+    }
+    psnr_room room;
+    while (psnr_room_next(&cursor, &room)) {
+        online::RoomEntry entry;
+        entry.id = room.room_id;
+        entry.members = room.cur;
+        entry.capacity = room.max;
+        rooms.push_back(entry);
+    }
+    psnr_msg_free(&reply);
+    return true;
+}
+
+online::JoinOutcome Rendezvous::TryJoin(uint8_t type, const uint8_t* body, uint32_t length, MatchResult& result) {
+    psnr_msg reply{};
+    const int r = psnr_call(client_, type, body, length, &reply, int(kRequestWait.count()));
+    if (r < 0) {
+        Lost();
+        // A server that closes the connection on a wrong code says nothing, so this is the best reading of that case.
+        const bool closed = type == PSNR_JOIN_BY_CODE && psnr_dead_reason(client_) == PSNR_DEAD_PEER_CLOSED;
+        Fail(result, closed ? MatchError::TooManyCodes : MatchError::Server, "the connection to the re-psn server was lost");
+        return online::JoinOutcome::Lost;
+    }
+    if (r == 0) {
+        Fail(result, MatchError::Server, "the re-psn server did not answer the join");
+        return online::JoinOutcome::Lost;
+    }
+    if (reply.type == PSNR_ERROR) {
+        const uint32_t code = ErrorCode(reply);
+        psnr_msg_free(&reply);
+        const std::string text = "join refused (error " + std::to_string(code) + ")";
+        if (code == PSNR_E_INCOMPATIBLE) { Fail(result, MatchError::Incompatible, text); return online::JoinOutcome::Incompatible; }
+        if (code == PSNR_E_NOT_FOUND && type == PSNR_JOIN_BY_CODE) Fail(result, MatchError::BadCode, text);
+        else if (code == PSNR_E_NOT_FOUND || code == PSNR_E_ROOM_FULL) Fail(result, MatchError::Room, text);
+        else Fail(result, MatchError::Other, text);
+        return online::JoinOutcome::Gone;
+    }
+    psnr_room_joined joined;
+    if (!psnr_room_joined_parse(&reply, &joined)) {
+        psnr_msg_free(&reply);
+        Fail(result, MatchError::Server, "the re-psn server sent a room reply that cannot be read");
+        return online::JoinOutcome::Gone;
+    }
+    const uint64_t room = joined.room_id;
+    Peer found;
+    psnr_cursor members = joined.members;
+    psnr_member member;
+    while (psnr_member_next(&members, &member)) {
+        if (member.user_id == user_) continue;
+        found.user = member.user_id;
+        found.member = member.member_id;
+        std::memcpy(&found.endpoint.ip, member.ip, 4);
+        found.endpoint.port = member.p2p_port;
+        break;
+    }
+    psnr_msg_free(&reply);
+    room_ = room;
+    if (!found.user) {  // the owner left in the meantime
+        SendLeave();
+        room_ = 0;
+        Fail(result, MatchError::Room, "the room has no other player");
+        return online::JoinOutcome::Gone;
+    }
+    peer_ = found;
+    result.room = room;
+    result.error = MatchError::None;
+    return online::JoinOutcome::Joined;
+}
+
+bool Rendezvous::CreateRoom(MatchResult& result) {
+    uint8_t body[11] = {};  // max 2 players, flags 0, empty external, internal and member data
+    body[0] = 2;
+    psnr_msg reply{};
+    const int r = psnr_call(client_, PSNR_CREATE_ROOM, body, sizeof(body), &reply, int(kRequestWait.count()));
+    if (r < 0) { Lost(); return Fail(result, MatchError::Server, "the connection to the re-psn server was lost"); }
+    if (r == 0) return Fail(result, MatchError::Server, "the re-psn server did not answer CREATE_ROOM");
+    if (reply.type == PSNR_ERROR) {
+        const uint32_t code = ErrorCode(reply);
+        psnr_msg_free(&reply);
+        return Fail(result, MatchError::Other, "cannot create a room (error " + std::to_string(code) + ")");
+    }
+    psnr_room_joined joined;
+    if (!psnr_room_joined_parse(&reply, &joined)) {
+        psnr_msg_free(&reply);
+        return Fail(result, MatchError::Server, "the re-psn server sent a room reply that cannot be read");
+    }
+    room_ = joined.room_id;
+    psnr_msg_free(&reply);
+    peer_ = Peer{};
+    result.room = room_;
+    return true;
+}
+
+bool Rendezvous::MakePrivate(MatchResult& result) {
+    uint8_t body[9];
+    psnr_put64(body, room_);
+    body[8] = 1;  // mode 1: a code, and out of SEARCH_ROOMS
+    psnr_msg reply{};
+    const int r = psnr_call(client_, PSNR_SET_ROOM_ACCESS, body, sizeof(body), &reply, int(kRequestWait.count()));
+    if (r < 0) { Lost(); return Fail(result, MatchError::Server, "the connection to the re-psn server was lost"); }
+    if (r == 0) return Fail(result, MatchError::Server, "the re-psn server did not answer SET_ROOM_ACCESS");
+    if (reply.type == PSNR_ERROR) {
+        const uint32_t code = ErrorCode(reply);
+        psnr_msg_free(&reply);
+        return Fail(result, MatchError::Other, "cannot make the room private (error " + std::to_string(code) + ")");
+    }
+    if (reply.type != PSNR_ROOM_ACCESS || reply.len < 9 || reply.data[0] != 1) {
+        psnr_msg_free(&reply);
+        return Fail(result, MatchError::Server, "the re-psn server sent a room access reply that cannot be read");
+    }
+    const std::string text(reinterpret_cast<const char*>(reply.data + 1), online::kCodeLength);
+    psnr_msg_free(&reply);
+    if (!online::NormalizeCode(text, result.code)) return Fail(result, MatchError::Server, "the room code from the server is not 8 symbols");
+    return true;
+}
+
+bool Rendezvous::AwaitPeer(const MatchHooks& hooks, bool rescan, MatchResult& result) {
+    const auto deadline = Clock::now() + kLobbyWait;
+    auto next_scan = Clock::now() + kRescanEvery, next_link = Clock::now();
+    while (Clock::now() < deadline) {
+        if (Cancelled(hooks)) return Fail(result, MatchError::Cancelled, "cancelled");
+        if (!Service(*socket_, &peer_)) return Fail(result, MatchError::Server, "the connection to the re-psn server was lost");
+        if (peer_.user) return true;
+        const auto now = Clock::now();
+        if (hooks.link && now >= next_link) {
+            next_link = now + milliseconds(1000);
+            hooks.link(ServerRttMs(), relay_available_);
+        }
+        if (rescan && now >= next_scan) {
+            next_scan = now + kRescanEvery;
+            if (RescanEarlier(result)) return result.error == MatchError::None;
+        }
+        std::this_thread::sleep_for(milliseconds(50));
+    }
+    return Fail(result, MatchError::Timeout, "no player came within the wait");
+}
+
+// Two Quick play players who search at the same moment both find nothing and both make a room. So a waiting host looks again
+// now and then and, when a room older than its own is still open, leaves its own and joins that one; the oldest room never
+// moves, so the two cannot swap places forever. Returns true when this call ended the wait: joined (result.error None) or failed.
+bool Rendezvous::RescanEarlier(MatchResult& result) {
+    std::vector<online::RoomEntry> rooms;
+    MatchResult scratch;
+    if (!SearchRooms(rooms, scratch)) return false;  // a lost connection shows in the next Service
+    if (!Pump(&peer_) || peer_.user) return false;   // someone arrived while we asked: keep the room
+    std::vector<online::RoomEntry> older;
+    bool own_listed = false;
+    for (const auto& room : rooms) {
+        if (room.id == room_) { own_listed = true; break; }
+        older.push_back(room);
+    }
+    const bool candidate = std::any_of(older.begin(), older.end(), [](const online::RoomEntry& r) { return r.members < r.capacity; });
+    if (!own_listed || !candidate) return false;
+    SendLeave();
+    room_ = 0;
+    peer_ = Peer{};
+    const auto choice = online::DecideQuickPlay(older, [&](uint64_t id) {
+        uint8_t body[10] = {};
+        psnr_put64(body, id);
+        return TryJoin(PSNR_JOIN_ROOM, body, sizeof(body), scratch);
+    });
+    if (choice.joined) {
+        matched_host_ = false;
+        result.host = false;
+        result.room = room_;
+        result.error = MatchError::None;
+        return true;
+    }
+    if (choice.lost) { result.error = scratch.error; result.detail = scratch.detail; return true; }
+    return !CreateRoom(result);  // none took us: wait again in a new room; a failure ends the wait
+}
+
+void Rendezvous::SendLeave() {
+    if (!client_ || lost_ || !room_) return;
+    uint8_t body[8];
+    psnr_put64(body, room_);
+    psnr_send(client_, PSNR_LEAVE_ROOM, body, sizeof(body));  // in order with the requests after it; no reply awaited
+}
+
+// Between Match and Run nobody else calls the server, but it must hear heartbeats, the UDP mapping must not go idle and the
+// room's pushes must be read while the game starts (seconds). Run stops this thread before it takes the connection.
+void Rendezvous::StartKeepAlive() {
+    keepalive_stop_.store(false);
+    keepalive_ = std::thread([this] {
+        while (!keepalive_stop_.load()) {
+            if (socket_) Service(*socket_, &peer_);
+            std::this_thread::sleep_for(kServiceEvery);
+        }
+    });
+}
+
+void Rendezvous::StopKeepAlive() {
+    keepalive_stop_.store(true);
+    if (keepalive_.joinable()) keepalive_.join();
 }
 }  // namespace openshao::netplay::rendezvous

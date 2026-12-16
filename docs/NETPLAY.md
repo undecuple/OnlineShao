@@ -266,6 +266,60 @@ Exit codes of a session that cannot start, besides 60 for the other start failur
 64 the server refused the title ID, 65 the relay is needed or asked for and the server has none.
 Players behind the same router may find that the direct path fails (no hairpin); the relay then takes over.
 
+The room options also send a compatibility key (see below) before any room request, so a room only ever holds players of
+one build, settings and cache.
+
+### Mods are off online
+
+Online play never loads mods, for the launcher's Online page and for the `--netplay-*` options alike. When the session is
+online (host or join, direct or through a server), the mod runtime loads no packs, scripts or language packs for that run;
+nothing is uninstalled or changed on disk, and the next offline start loads the mods as before. Recording and replay sessions
+are not online and keep today's behaviour. A language that needs a language pack (pt-BR) shows the original text online.
+
+The handshake compares `mods_fingerprint` as the fixed value `off`, and the host refuses a HELLO whose value is anything else,
+with the reason "mods are turned off for online play, and the other player's game has mods loaded". That guards against an
+older or modified build.
+
+### The launcher's Online page
+
+The launcher has an **Online** page next to Play. The match is made there, before the game starts: lockstep needs both
+games to start together from boot, and nobody can join a game that is already running. The launcher finds or makes the room,
+waits for the second player, and hands the connection to the session that boots, so the boot does not search again. Early test.
+
+- **Server:** `play.undecuple.com:36100`, or `PSNR_SERVER` when it is set. Editable, kept in `online.toml` beside the
+  launcher settings (not in the settings file, which both players' compatibility keys hash).
+- **Input delay:** Auto (default) or 1 to 8. The host decides it. Auto uses the round trip measured while the match was made;
+  today that is twice the round trip to the server, which stands in for the round trip between the players:
+
+  | Round trip | Delay |
+  | --- | --- |
+  | under 40 ms | 1 frame |
+  | under 80 ms | 2 frames |
+  | under 130 ms | 3 frames |
+  | 130 ms or more | 4 frames |
+
+  An unknown round trip gives 2.
+- **Quick play:** connect, set the compatibility key, search the public rooms, and join the oldest one that accepts. If none
+  does, create a public 2-player room and wait (the page shows "Searching for an opponent…" and a Cancel button). Two players who search
+  at the same moment both make a room, so a waiting player looks again every 5 s and, if an older room is open, leaves
+  its own and joins that one.
+- **Play with a friend:** *Host a private room* creates a 2-player room and makes it private; the page shows the 8-symbol code
+  large, with a Copy button. *Join with a code* takes the code (lower case and spaces are accepted; `O`, `I` and `L` read as `0`,
+  `1`, `1`). Four wrong codes in a minute stop the launcher from trying again, because the server closes the connection at five.
+- **Desktop app:** started with `PSNR_SERVER`, `PSNR_TITLE` and `PSNR_ROOM` (the re-psn desktop app's Play), the launcher opens
+  the Online page and joins that room. If the room is gone, the page says so.
+- **Errors** show on the page in plain words: the server cannot be reached, the room is gone or full, the other player has
+  a different version, settings or mods (ERROR 11), too many wrong codes, nobody joined in time. A relay that is needed
+  but missing is found only when the game starts (exit code 65); the status line shows "No relay" in advance.
+- **Status line:** connected, whether the server offers the relay, and the ping to the server. The direct or relay path is
+  known only when the game starts, because the UDP handshake runs at boot.
+- **Mods:** one line, "Mods are turned off for online play.", shows when any mods are installed.
+
+The **compatibility key** is `osh-` and 16 hex digits of the digest of the values the handshake compares (the executable,
+the settings file, the Xbox cache, mods as `off`, and a non-default guest quantum), plus the protocol version, without the save
+folder. The server shows the key on its public status page, so it is a hash and carries nothing about the player. A different
+build, setting or cache gives a different key, so the server never puts such players in one room.
+
 ### Desync check
 
 Every `--hash-every` frames (default 60 online) each side hashes the actor table, the game clock, the RNG table and the

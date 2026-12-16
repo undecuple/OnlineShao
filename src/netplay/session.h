@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 #include "core/input.h"
@@ -23,6 +24,7 @@ struct Settings {
     std::string address;      // Join: the host's IPv4 address or name
     uint16_t port = 0;        // Host: the UDP port to listen on; Join: the host's port
     unsigned delay = 2;       // Host: input delay in frames, 1 to 8 (the guest takes the host's)
+    bool auto_delay = false;  // Host: pick the delay from the round trip of the launcher's match (online::AutoDelay), not `delay`
     // server.enabled: the session meets through a re-psn server. Host: port is the local UDP port (0 picks one) and a room is
     // created; Join: the room is server.room and address is unused.
     rendezvous::Config server;
@@ -38,6 +40,22 @@ inline constexpr int kTitleRefused = 64;       // the server refused the title I
 inline constexpr int kNoRelay = 65;            // the relay is needed (or asked for) and the server has none
 inline constexpr unsigned kDefaultHashEvery = 60;  // online desync check cadence when --hash-every is not given
 void Configure(const Settings& settings);
+// What the launcher's matchmaking hands over (src/netplay/rendezvous.h, Rendezvous::Match): the server connection and UDP socket
+// with the room already made or joined and the peer known, so the boot does not search again. Start then only runs the handshake.
+struct Match {
+    std::unique_ptr<rendezvous::Rendezvous> rendezvous;
+    rendezvous::Config server;  // enabled; the room is the one in `rendezvous`
+    bool host = false;          // the role: the room's creator is the host (player 1)
+    unsigned delay = 0;         // 1 to 8, or 0 for auto
+};
+// Turns the session online with a finished match. Call before the game's files are mounted (mods stay off from here on) and
+// before Start; the CLI's own --netplay-* settings are replaced.
+void AdoptMatch(Match match);
+// The values both players compare in an online session, without the save folder (mods are "off" online). The compatibility key
+// the launcher sends to the server is made from these (online::CompatKey).
+lockstep::Keys CompatibilityKeys();
+// The mode is Online (host or join, direct or through a server). Mods are not loaded then. Recording and replay are not online.
+bool OnlineRequested();
 // The live device poll that recording samples; set once by the controller layer.
 void SetLiveSource(input::Pad (*live)(int));
 bool Requested();

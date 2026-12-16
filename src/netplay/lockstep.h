@@ -67,6 +67,11 @@ uint64_t Digest(const Keys& keys);
 std::string Differing(const Keys& mine, const Keys& theirs);
 // What a REJECT of this HELLO says, or an empty string when the HELLO is compatible with `mine`.
 std::string Compatibility(const Keys& mine, const Hello& theirs);
+// The value of the "mods_fingerprint" key in an online session: mods are never loaded online, so every honest build sends this.
+inline constexpr const char* kNoMods = "off";
+// What a REJECT says when the HELLO carries a "mods_fingerprint" other than kNoMods (an older or modified build that runs
+// mods online), or an empty string. A HELLO without the key is not refused here: Compatibility compares what both sides list.
+std::string ModsRefusal(const Hello& theirs);
 
 struct Mismatch { uint32_t frame = 0; uint64_t local = 0, remote = 0; };
 enum class Wait { Ready, Timeout, Closed };

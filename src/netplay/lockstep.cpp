@@ -204,6 +204,11 @@ std::string Compatibility(const Keys& mine, const Hello& theirs) {
     const auto names = Differing(mine, theirs.keys);
     return names.empty() ? "the compatibility digest differs" : "the game differs in: " + names;
 }
+std::string ModsRefusal(const Hello& theirs) {
+    const auto found = theirs.keys.find("mods_fingerprint");
+    if (found == theirs.keys.end() || found->second == kNoMods) return {};
+    return "mods are turned off for online play, and the other player's game has mods loaded";
+}
 
 Lockstep::Lockstep(unsigned local_player, unsigned delay)
     : player_(local_player ? 1 : 0), delay_(std::clamp(delay, kMinDelay, kMaxDelay)),

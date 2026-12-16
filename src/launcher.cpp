@@ -30,6 +30,7 @@
 #include "discord_presence.h"
 #include "launcher_art.h"
 #include "launcher_footer_layout.h"
+#include "launcher_online.h"
 #include "launcher_settings.h"
 #include "launcher_text.h"
 #include "launcher_window.h"
@@ -47,6 +48,7 @@
 #include "mods/languages.h"
 #include "mods/version.h"
 #include "mouse.h"
+#include "netplay/online.h"
 #include "performance_overlay.h"
 #include "runtime_paths.h"
 #include "support_report.h"
@@ -199,9 +201,10 @@ bool ChooseGameSource(fs::path& path, bool folder) {
 }
 
 // Game (source selection) and Language (first run) replace the tabs until resolved.
-enum class Page { Play, Mods, Files, Support, About, Game, Language };
+enum class Page { Play, Online, Mods, Files, Support, About, Game, Language };
 const char* PageName(Page page) {
     switch (page) {
+        case Page::Online: return "online";
         case Page::Mods: return "mods"; case Page::Files: return "files"; case Page::About: return "about";
         case Page::Support: return "support";
         case Page::Game: return "game"; case Page::Language: return "language"; default: return "play";
@@ -275,6 +278,116 @@ struct Session {
     bool report_scanned = false;
     float reveal = 0.f;  // the ensō draws itself once when the launcher opens
     footer_layout::CachedCheckPulse cached_check_pulse;
+    // The Online page. The job is the matchmaking attempt in flight; a cancelled one finishes on its own and is joined later.
+    lobby::Prefs online_prefs;
+    bool online_loaded = false, online_copied = false;
+    char server_buffer[256] = {}, code_buffer[40] = {};
+    std::unique_ptr<lobby::Job> online_job;
+    std::vector<std::unique_ptr<lobby::Job>> retired_jobs;
+    lobby::Status online_status;
+    std::string online_error_key;
+    std::vector<std::chrono::steady_clock::time_point> wrong_codes;
+
+    void LoadOnline() {
+        if (online_loaded) return;
+        online_loaded = true;
+        online_prefs = lobby::LoadPrefs();
+        std::snprintf(server_buffer, sizeof server_buffer, "%s", online_prefs.server.c_str());
+    }
+    void SaveOnline() {
+        std::string error;
+        if (!lobby::SavePrefs(online_prefs, error)) LOGE("Online settings could not be saved: %s", error.c_str());
+    }
+    std::string ServerText() const {
+        std::string text = server_buffer;
+        const auto first = text.find_first_not_of(" \t"), last = text.find_last_not_of(" \t");
+        return first == std::string::npos ? std::string() : text.substr(first, last - first + 1);
+    }
+    void StartOnlineJob(netplay::rendezvous::MatchRequest request, bool remember_server = true) {
+        if (online_job) return;
+        if (source.empty()) { online_error_key = "online.error_no_game"; return; }
+        // The settings are written before the search: the compatibility key hashes the settings file, and the handshake at boot
+        // hashes it again, so it must not change in between.
+        std::string error;
+        if (!Validate(settings, error)) { Message(T("message.check_settings"), error); return; }
+        Apply(settings, true);
+        online_error_key.clear();
+        online_status = {};
+        online_copied = false;
+        if (remember_server) { online_prefs.server = ServerText(); SaveOnline(); }
+        online_job = std::make_unique<lobby::Job>(ServerText(), std::move(request), online_prefs.delay);
+    }
+    void CancelOnline() {
+        if (!online_job) return;
+        online_job->Cancel();
+        retired_jobs.push_back(std::move(online_job));
+        online_status = {};
+    }
+    void JoinFromCode() {
+        const auto now = std::chrono::steady_clock::now();
+        std::erase_if(wrong_codes, [&](auto at) { return now - at > std::chrono::seconds(60); });
+        std::string code;
+        if (!netplay::online::NormalizeCode(code_buffer, code)) { online_error_key = "online.error_code_format"; return; }
+        if (wrong_codes.size() >= 4) { online_error_key = "online.error_too_many_codes"; return; }  // the server bans after 5 in 60 s
+        netplay::rendezvous::MatchRequest request;
+        request.mode = netplay::rendezvous::MatchMode::Join;
+        request.code = code;
+        StartOnlineJob(std::move(request));
+    }
+    // The re-psn desktop app's Play: the Online page opens and the room in PSNR_ROOM is joined at once.
+    void JoinDesktopRoom(const lobby::DesktopLink& link) {
+        LoadOnline();
+        page = Page::Online;
+        std::snprintf(server_buffer, sizeof server_buffer, "%s", link.server.c_str());
+        netplay::rendezvous::MatchRequest request;
+        request.mode = netplay::rendezvous::MatchMode::Join;
+        request.room = link.room;
+        StartOnlineJob(std::move(request), false);
+    }
+    void PollOnline() {
+        std::erase_if(retired_jobs, [](const auto& job) {
+            const auto phase = job->Get().phase;
+            return phase == lobby::Phase::Ready || phase == lobby::Phase::Failed || phase == lobby::Phase::Cancelled;
+        });
+        if (!online_job) return;
+        online_status = online_job->Get();
+        using Phase = lobby::Phase;
+        if (online_status.phase == Phase::Ready) {
+            netplay::session::Match match;
+            if (online_job->Take(match)) {
+                online_job.reset();
+                StartOnline(std::move(match));
+            }
+        } else if (online_status.phase == Phase::Failed || online_status.phase == Phase::Cancelled) {
+            online_error_key = online_status.phase == Phase::Failed ? OnlineErrorKey(online_status) : "";
+            if (online_status.error == netplay::rendezvous::MatchError::BadCode) wrong_codes.push_back(std::chrono::steady_clock::now());
+            online_job.reset();
+        }
+    }
+    static const char* OnlineErrorKey(const lobby::Status& status) {
+        using E = netplay::rendezvous::MatchError;
+        if (status.bad_server) return "online.error_bad_server";
+        switch (status.error) {
+            case E::Server: return "online.error_server";
+            case E::Title: return "online.error_title";
+            case E::Name: return "online.error_name";
+            case E::Room: return "online.error_room";
+            case E::BadCode: return "online.error_code";
+            case E::TooManyCodes: return "online.error_too_many_codes";
+            case E::Incompatible: return "online.error_incompatible";
+            case E::NoKeys: return "online.error_nokeys";
+            case E::Timeout: return "online.error_timeout";
+            default: return "online.error_other";
+        }
+    }
+    // A match is made: the game starts into the session. Mods are not loaded for it (game_files.cpp), so there is no language
+    // pack check, and the room options of the command line are replaced. The settings were applied when the search began.
+    void StartOnline(netplay::session::Match match) {
+        if (updater) updater->Cancel();
+        if (!source.empty()) { options.disc = source; options.game.clear(); }
+        netplay::session::AdoptMatch(std::move(match));
+        result = 1;
+    }
 
     void GenerateReport() {
         if (report_job.valid()) return;
@@ -321,6 +434,7 @@ struct Session {
     void Play() {
         if (options.configure_only) { Close(); return; }
         if (source.empty()) { ChangeGame(); return; }
+        CancelOnline();  // an offline start ends a search that is still running
         if (Busy()) {
             page = Page::Mods;
             Message(T("message.mod_busy"), T("message.mod_busy_play"));
@@ -527,6 +641,7 @@ struct Session {
         if (report_job.valid()) return true;
         if (mods && mods->View().busy) return true;
         if (preparing) return true;
+        if (online_job) return true;
         if (updater) { const auto state = updater->Get().state; return state == update::State::Checking || state == update::State::Downloading; }
         return false;
     }
@@ -593,13 +708,14 @@ void TopBar(Session& s, const Canvas& c, float W) {
             s.page = support ? Page::Game : Page::Support;
         return;
     }
-    const Page pages[] = {Page::Play, Page::Mods, Page::Files, Page::Support, Page::About};
-    const char* labels[] = {T("nav.play"), T("nav.mods"), T("nav.files"), T("nav.support"), T("nav.about")};
+    const Page pages[] = {Page::Play, Page::Online, Page::Mods, Page::Files, Page::Support, Page::About};
+    const char* labels[] = {T("nav.play"), T("nav.online"), T("nav.mods"), T("nav.files"), T("nav.support"), T("nav.about")};
+    constexpr int count = 6;
     float x = W - 40;
-    float xs[5];
-    for (int i = 4; i >= 0; --i) { x -= c.Measure(Weight::Medium, 19, labels[i]).x; xs[i] = x; x -= 34; }
+    float xs[count];
+    for (int i = count - 1; i >= 0; --i) { x -= c.Measure(Weight::Medium, 19, labels[i]).x; xs[i] = x; x -= 34; }
     const bool updates = s.mods->View().updates;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < count; ++i) {
         const float width = c.Measure(Weight::Medium, 19, labels[i]).x;
         const auto hit = Item(labels[i], c, xs[i] - 8, 18, xs[i] + width + 8, 56);
         if (hit.clicked) s.page = pages[i];
@@ -718,6 +834,124 @@ void PlayPage(Session& s, const Canvas& c, float W, float H) {
 void Header(const Canvas& c, const char* title, const char* subtitle, float width) {
     c.Text(Weight::SemiBold, 36, 48, 104, Rgb(color::Paper), title);
     c.Text(Weight::Regular, 20, 48, 148, Rgb(color::Mist), subtitle, width - 96);
+}
+
+// Quick play and Play with a friend through a re-psn server. The match is made here, before the game starts: both games boot
+// together and lockstep from frame 0, so nobody can join one that is already running.
+void OnlinePage(Session& s, const Canvas& c, float W, float H) {
+    s.LoadOnline();
+    Header(c, T("online.title"), T("online.subtitle"), W);
+    const bool busy = s.online_job != nullptr;
+    const auto& status = s.online_status;
+    const float left = 48;
+
+    c.Text(Weight::Medium, 19, left, 198, Rgb(color::Mist), T("online.server"));
+    ImGui::BeginDisabled(busy);
+    ImGui::SetCursorScreenPos(c.P(190, 186));
+    ImGui::SetNextItemWidth(c.S(420));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, Rgb(color::Slate));
+    ImGui::PushStyleColor(ImGuiCol_Text, Rgb(color::Paper));
+    ImGui::PushStyleColor(ImGuiCol_Border, Rgb(color::Line));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, c.S(8));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(c.S(10), c.S(8)));
+    ImGui::InputText("##online-server", s.server_buffer, sizeof s.server_buffer);
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(3);
+    ImGui::EndDisabled();
+    if (Link("Reset##online-server", c, 632, 198, T("online.server_reset"), false, !busy))
+        std::snprintf(s.server_buffer, sizeof s.server_buffer, "%s", lobby::DefaultServer().c_str());
+
+    // The delay: Auto picks 1 to 4 frames from the round trip once the match is made (netplay::online::AutoDelay).
+    c.Text(Weight::Medium, 19, left, 244, Rgb(color::Mist), T("online.delay"));
+    float x = 190;
+    for (unsigned delay = 0; delay <= 8; ++delay) {
+        char id[32];
+        std::snprintf(id, sizeof id, "##online-delay-%u", delay);
+        const char* label = T("online.delay_auto");
+        char number[4] = {};
+        if (delay) { std::snprintf(number, sizeof number, "%u", delay); label = number; }
+        const float width = delay ? 42.f : ButtonWidth(c, label, 70);
+        if (Button(id, c, x, 234, x + width, 270, label, s.online_prefs.delay == delay, !busy) && s.online_prefs.delay != delay) {
+            s.online_prefs.delay = delay;
+            s.SaveOnline();
+        }
+        x += width + 8;
+    }
+
+    if (!s.mods->View().installed.empty()) c.Text(Weight::Medium, 18.5f, left, 282, Rgb(color::Warning), T("online.mods_off"));
+    if (!s.online_error_key.empty()) c.Text(Weight::Medium, 18.5f, left, 306, Rgb(color::Warning), T(s.online_error_key), W - 96);
+
+    if (!busy) {
+        const char* quick = T("online.quick");
+        const float quick_width = ButtonWidth(c, quick, 220);
+        if (Button("Quick play##online", c, left, 338, left + quick_width, 380, quick, true)) {
+            netplay::rendezvous::MatchRequest request;
+            request.mode = netplay::rendezvous::MatchMode::Quick;
+            s.StartOnlineJob(std::move(request));
+        }
+        c.Text(Weight::Regular, 19, left + quick_width + 20, 349, Rgb(color::Mist), T("online.quick_hint"));
+        c.Text(Weight::SemiBold, 22, left, 410, Rgb(color::Paper), T("online.friend"));
+        const char* host = T("online.host");
+        const float host_width = ButtonWidth(c, host, 220);
+        if (Button("Host##online", c, left, 446, left + host_width, 488, host, false)) {
+            netplay::rendezvous::MatchRequest request;
+            request.mode = netplay::rendezvous::MatchMode::Host;
+            s.StartOnlineJob(std::move(request));
+        }
+        c.Text(Weight::Regular, 19, left + host_width + 20, 457, Rgb(color::Mist), T("online.host_hint"));
+        c.Text(Weight::Medium, 19, left, 512, Rgb(color::Mist), T("online.code"));
+        ImGui::SetCursorScreenPos(c.P(190, 500));
+        ImGui::SetNextItemWidth(c.S(190));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, Rgb(color::Slate));
+        ImGui::PushStyleColor(ImGuiCol_Text, Rgb(color::Paper));
+        ImGui::PushStyleColor(ImGuiCol_Border, Rgb(color::Line));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, c.S(8));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(c.S(10), c.S(8)));
+        const bool entered = ImGui::InputText("##online-code", s.code_buffer, sizeof s.code_buffer, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopStyleVar(3);
+        ImGui::PopStyleColor(3);
+        const char* join = T("online.join");
+        if (Button("Join##online", c, 400, 500, 400 + ButtonWidth(c, join, 180), 542, join, false) || entered) s.JoinFromCode();
+    } else {
+        using Phase = lobby::Phase;
+        const bool private_room = !status.code.empty();
+        const char* line = status.phase == Phase::Connecting ? T("online.connecting") :
+                           private_room ? T("online.waiting_friend") : T("online.searching");
+        UpdateSpinner(c, left + 8, 357);
+        c.Text(Weight::Medium, 22, left + 28, 344, Rgb(color::Paper), line);
+        float cancel_top = 410;
+        if (private_room) {
+            std::string shown = status.code.substr(0, 4) + " " + status.code.substr(4);
+            c.Text(Weight::Medium, 19, left, 398, Rgb(color::Mist), T("online.code_label"));
+            c.Text(Weight::SemiBold, 64, left, 424, Rgb(color::Ember), shown.c_str());
+            const float code_width = c.Measure(Weight::SemiBold, 64, shown.c_str()).x;
+            const char* copy = T(s.online_copied ? "online.copied" : "online.copy");
+            if (Button("Copy##online", c, left + code_width + 28, 446, left + code_width + 28 + ButtonWidth(c, copy, 110), 488, copy, false)) {
+                ImGui::SetClipboardText(status.code.c_str());
+                s.online_copied = true;
+            }
+            cancel_top = 506;
+        }
+        const char* cancel = T("common.cancel");
+        if (Button("Cancel##online", c, left, cancel_top, left + ButtonWidth(c, cancel, 140), cancel_top + 42, cancel, false)) s.CancelOnline();
+    }
+
+    // The status line: connected, the server's round trip and whether it can relay. The direct or relay path of the match is
+    // known only when the game starts (the UDP handshake runs at boot), so the line says that.
+    const footer_layout::Rows rows(H);
+    c.Rule(40, W - 40, rows.divider);
+    const bool connected = busy && status.connected;
+    c.list->AddCircleFilled(c.P(46, rows.primary + 9), c.S(4), Rgb(connected ? color::Moss : color::Dim));
+    std::string line = T(connected ? "online.status_connected" : "online.status_idle");
+    if (connected) {
+        line += "  \xC2\xB7  ";
+        line += T(status.relay ? "online.status_relay" : "online.status_no_relay");
+        if (status.ping_ms >= 0) line += "  \xC2\xB7  " + F("online.status_ping", {{"ms", std::to_string(status.ping_ms)}});
+    }
+    c.Text(Weight::Medium, 19, 60, rows.primary, Rgb(connected && !status.relay ? color::Warning : color::Paper), line.c_str());
+    if (connected) c.Text(Weight::Regular, 19, 40, rows.secondary, Rgb(color::Dim), T("online.status_path"));
 }
 
 void ModsPage(Session& s, const Canvas& c, float W, float H) {
@@ -1106,6 +1340,7 @@ void LanguagePage(Session& s, const Canvas& c, float W, float H) {
 void Draw(Session& s, float scale) {
     s.PollGame();
     s.PollReport();
+    s.PollOnline();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float W = viewport->Size.x / scale, H = viewport->Size.y / scale;
     ImGui::SetNextWindowPos(viewport->Pos);
@@ -1120,6 +1355,7 @@ void Draw(Session& s, float scale) {
     TopBar(s, c, W);
     switch (s.page) {
         case Page::Play: PlayPage(s, c, W, H); break;
+        case Page::Online: OnlinePage(s, c, W, H); break;
         case Page::Mods: ModsPage(s, c, W, H); break;
         case Page::Files: FilesPage(s, c, W, H); break;
         case Page::Support: SupportPage(s, c, W, H); break;
@@ -1293,7 +1529,7 @@ private:
         if (command == "page") {
             if (argument == "support") s.page = Page::Support;
             else if (!s.game_required)
-                for (Page page : {Page::Play, Page::Mods, Page::Files, Page::About}) if (argument == PageName(page)) s.page = page;
+                for (Page page : {Page::Play, Page::Online, Page::Mods, Page::Files, Page::About}) if (argument == PageName(page)) s.page = page;
         }
         else if (command == "generate-report") s.GenerateReport();
         else if (command == "play") s.Play();
@@ -1409,6 +1645,10 @@ bool Show() {
     s.updater = std::make_unique<update::Updater>(app::ExeDir(), paths::Cache() / "update", mods::RecompVersion);
     if (s.check_updates) s.updater->Tick();
     if (!paths::MoveWarning().empty()) s.Message(T("message.folder_move"), paths::MoveWarning());
+    // The re-psn desktop app starts OpenShao with PSNR_SERVER, PSNR_TITLE and PSNR_ROOM: join that room. The command line's own
+    // --netplay-* options (already online) take precedence, and with no game chosen yet the Game page stays first.
+    if (const auto link = lobby::LinkFromEnvironment(); link.present && !s.game_required && !netplay::session::Requested())
+        s.JoinDesktopRoom(link);
     {
         Gamepads gamepads;
         while (s.result < 0) {

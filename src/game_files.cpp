@@ -12,6 +12,7 @@
 #include "mods/runtime.h"
 #include "mods/sha256.h"
 #include "file_ops.h"
+#include "netplay/session.h"
 #include <algorithm>
 #include <mutex>
 #include <fstream>
@@ -51,6 +52,10 @@ bool MountLanguage(const openshao::setup::Source& source,const app::GameFiles& g
         std::vector<mods::RoutineScript> scripts;
         bool credits=false;
         if(!options.language_pack.empty()){packs.push_back({options.language_pack,selected=="pt-BR",voices=="pt-BR"});credits=selected=="pt-BR";}
+        else if(netplay::session::OnlineRequested()) {
+            // Mods are off online (docs/NETPLAY.md): no pack, script or lock for this run. Nothing on disk changes.
+            LOGR("Online play: mods are turned off for this run");
+        }
         else {
             if(!options.restart_preflight) {
                 mods::Recover(paths::Mods());

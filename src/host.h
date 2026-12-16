@@ -44,7 +44,7 @@ struct Options {
     // net_host (its port may be 0 there: the local UDP port is then picked); net_room is 0 when not given.
     bool net_host = false, net_relay = false;
     std::string net_server;
-    uint32_t net_room = 0;
+    uint64_t net_room = 0;  // a re-psn room ID: the server gives random IDs below 2^53
 };
 extern Options options;
 // Exit code of a start that found another OpenShao using the same data folder.

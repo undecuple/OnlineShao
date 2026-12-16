@@ -28,6 +28,7 @@
 #include "netplay/input_script.h"
 #include "netplay/lockstep.h"
 #include "netplay/recording.h"
+#include "netplay/online.h"
 #include "netplay/rendezvous.h"
 #include "netplay/session_clock.h"
 #include "netplay/state_dump.h"
@@ -78,6 +79,7 @@ std::atomic<input::Pad (*)(int)> g_live{nullptr};
 // Lets ordinary play read the live devices without taking the session lock.
 std::atomic<bool> g_requested{false};
 std::atomic<bool> g_rng_log{false};
+std::atomic<bool> g_online{false};  // the mode is Online: host or join, direct or through a server (mods stay off)
 // started && !finished, and the session's seed: read per frame by the hooks, so not behind the lock.
 std::atomic<bool> g_active{false};
 std::atomic<uint32_t> g_seed{0};
@@ -144,14 +146,25 @@ std::string FileFingerprint(const fs::path& file) {
     return fs::is_regular_file(file, ec) ? FileDigest(file) : "absent";
 }
 // The conditions a replay must reproduce exactly; "skip" fields are informational.
-std::map<std::string, std::string> Conditions(const fs::path& save_directory) {
+// The values both players of an online session compare (the save folder aside). Mods never load online (docs/NETPLAY.md), so an
+// online session reports lockstep::kNoMods instead of the folder's fingerprint, and whatever sits in the mods folder does not matter.
+std::map<std::string, std::string> SharedConditions(bool online) {
     return {
         {"executable_sha256", FileFingerprint(ExePath())},
         {"settings_sha256", FileFingerprint(paths::Config())},
-        {"saves_fingerprint", FolderFingerprint(save_directory)},
         {"xbox_cache_fingerprint", FolderFingerprint(paths::Cache() / "xbox")},
-        {"mods_fingerprint", FolderFingerprint(paths::Mods())},
+        {"mods_fingerprint", online ? std::string(lockstep::kNoMods) : FolderFingerprint(paths::Mods())},
     };
+}
+std::map<std::string, std::string> Conditions(const fs::path& save_directory, bool online) {
+    auto conditions = SharedConditions(online);
+    conditions["saves_fingerprint"] = FolderFingerprint(save_directory);
+    return conditions;
+}
+// A non-default T_q or Q changes V's progression, so the timers, the blanks and every draw: the peers and a replay must
+// match. Default values add no key, so today's recordings still replay and default peers still match.
+void AddQuantum(std::map<std::string, std::string>& conditions) {
+    if (const std::string quantum = guest_run::QuantumCondition(); !quantum.empty()) conditions["guest_quantum"] = quantum;
 }
 // Recording format 2 adds the session fixes a replay must run under; format 1 had none of them.
 // Format 3 adds the session clock: a format 2 recording ran with host clocks and will most likely diverge.
@@ -276,7 +289,10 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
         const auto now = uint64_t(std::chrono::system_clock::now().time_since_epoch().count());
         offer.seed = uint32_t(Mix64(now));
         offer.session = uint32_t(Mix64(now ^ 0x5E55105) >> 8) | 1;
-        offer.delay = uint8_t(std::clamp(settings.delay, lockstep::kMinDelay, lockstep::kMaxDelay));
+        unsigned delay = settings.delay;
+        // Auto: from the round trip the launcher measured while it made the match (online.h); a session with no match keeps 2.
+        if (settings.auto_delay) delay = online::AutoDelay(s.rendezvous ? s.rendezvous->PeerRttEstimateMs() : -1);
+        offer.delay = uint8_t(std::clamp(delay, lockstep::kMinDelay, lockstep::kMaxDelay));
         offer.saves = saves;
     } else {
         hello.keys = keys;
@@ -285,7 +301,7 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
     }
     if (room) {
         // The room, the hole punch and the handshake run in Run, on this thread; the connection then passes to the endpoint.
-        s.rendezvous = std::make_unique<rendezvous::Rendezvous>();
+        if (!s.rendezvous) s.rendezvous = std::make_unique<rendezvous::Rendezvous>();  // the launcher's match is already here
         rendezvous::Failure failure = rendezvous::Failure::None;
         if (!s.rendezvous->Run(settings.server, host, settings.port, offer, keys, hello, link, transport, failure, error)) {
             g_start_exit.store(ExitCodeFor(failure));
@@ -384,6 +400,26 @@ void Configure(const Settings& settings) {
     s.mode = settings.online != Online::Off ? Mode::Online : !settings.record.empty() ? Mode::Record :
         !settings.replay.empty() ? Mode::Replay : Mode::Off;
     g_requested.store(s.mode != Mode::Off);
+    g_online.store(s.mode == Mode::Online);
+}
+lockstep::Keys CompatibilityKeys() {
+    auto keys = SharedConditions(true);
+    AddQuantum(keys);
+    return keys;
+}
+bool OnlineRequested() { return g_online.load(); }
+void AdoptMatch(Match match) {
+    auto& s = S();
+    std::lock_guard guard(s.lock);
+    s.settings.online = match.host ? Online::Host : Online::Join;
+    s.settings.server = std::move(match.server);
+    s.settings.port = 0;
+    s.settings.auto_delay = match.delay == 0;
+    if (match.delay) s.settings.delay = match.delay;
+    s.rendezvous = std::move(match.rendezvous);
+    s.mode = Mode::Online;
+    g_requested.store(true);
+    g_online.store(true);
 }
 void SetLiveSource(input::Pad (*live)(int)) { g_live.store(live); }
 bool Requested() { return g_requested.load(); }
@@ -452,10 +488,8 @@ bool Start(const fs::path& save_directory, std::string& error) {
         if (s.mode == Mode::Off || s.started) return true;
         settings = s.settings;
     }
-    auto conditions = Conditions(save_directory);
-    // A non-default T_q or Q changes V's progression, so the timers, the blanks and every draw: the peers and a replay must
-    // match. Default values add no key, so today's recordings still replay and default peers still match.
-    if (const std::string quantum = guest_run::QuantumCondition(); !quantum.empty()) conditions["guest_quantum"] = quantum;
+    auto conditions = Conditions(save_directory, settings.online != Online::Off);
+    AddQuantum(conditions);
     // The handshake can take minutes: it runs before the lock, so a poller is not stalled meanwhile.
     uint32_t online_seed = 0;
     if (settings.online != Online::Off && !Connect(settings, conditions, s, online_seed, error)) return false;

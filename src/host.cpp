@@ -163,7 +163,7 @@ int Configure() {
                 else options.net_server.push_back(char(c));
             }
         }
-        else if (arg == L"--netplay-room" && i + 1 < argc) options.net_room = uint32_t(number(argv[++i], UINT32_MAX));
+        else if (arg == L"--netplay-room" && i + 1 < argc) options.net_room = number(argv[++i], netplay::rendezvous::kMaxRoom);
         else if (arg == L"--netplay-relay") options.net_relay = true;
         else if (arg == L"--netplay-join" && i + 1 < argc) {
             // ADDRESS:PORT; an IPv4 address or a host name, split at the last colon
