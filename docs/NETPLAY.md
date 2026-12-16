@@ -34,6 +34,9 @@ Enter still reaches the game through the recorded sample.
 | `--dump-at frames --dump-dir folder` | Writes the guest memory the hash covers to `folder/frame-NNNNNN.bin` at each listed frame (comma-separated, 1 or more, at most 16). Taken at the same frame boundary as `--hash-out`, in any session mode. Both options are needed and the folder is created if missing (see [Memory dumps](#memory-dumps)). |
 | `--netplay-host port` | Hosts an online session as player 1 (see [Online test (LAN)](#online-test-lan)). |
 | `--netplay-join address:port` | Joins a host as player 2. |
+| `--netplay-server host[:port]` | The re-psn server for an online session (default port 36100; else `PSNR_SERVER`). With a server, `--netplay-host port` creates a room and the port is the local UDP port (0 picks a free one). See [Through a re-psn server](#through-a-re-psn-server). |
+| `--netplay-room room` | Joins a room on the server as player 2, instead of `--netplay-join` (else `PSNR_ROOM`, only with `--netplay-server`). |
+| `--netplay-relay` | Always uses the server's relay and never tries the direct path. |
 | `--netplay-delay frames` | Input delay of an online session, 1 to 8 (default 2). Only the host's value counts. |
 | `--input-script file` (online) | Drives this PC's player from the script's port 0 column instead of the pad, for unattended tests. |
 
@@ -215,10 +218,53 @@ What must match, or the host refuses the guest and names the differing keys:
 The save folder (`saves_fingerprint`) is only warned about in the log, because unlocks may differ in a first test.
 
 The host picks the boot RNG seed from its clock and sends it; both sides use it as a recording uses `--seed`.
-`--seed`, `--input-script` and `--replay` are refused together with netplay.
+`--seed` and `--replay` are refused together with netplay.
+`--input-script` is accepted: it drives this PC's player, as in the options table.
 `--record`, `--hash-every` with `--hash-out`, and `--rng-log` still work.
 A recording stores the merged samples exactly as published, so either side's file replays the match with `--replay`
 under the same conditions, including the save folder.
+
+### Through a re-psn server
+
+A re-psn server can replace the typed address with a room number, and carries the session over
+a direct UDP path found by a hole punch, or over its datagram relay when that fails. The server only introduces the
+players (and relays, if it runs with its relay on); the game's input still goes between the two PCs.
+
+```text
+OpenShao --netplay-server play.example.org --netplay-host 0      # PC 1: creates a room
+OpenShao --netplay-server play.example.org --netplay-room 12345  # PC 2: joins it
+```
+
+The host logs one line with the room number, for example `netplay: room 12345 on play.example.org:36100: tell the other player`.
+Give that number to the other player. The host picks its local UDP port with `--netplay-host PORT` (0 picks a free one);
+the punch normally needs no open port. The first player to join takes the second place; a room holds two players.
+
+- **Direct first.** Both sides send a UDP probe from the game's socket so the server learns its public address, which
+  the other player receives with the room. Each then sends punch packets to the other's address, and the usual
+  HELLO/ACCEPT handshake runs over that path. The log says `netplay: connected direct to ADDRESS:PORT`.
+- **Then the relay.** If the guest has no answer after 6 s, it switches to the relay: every datagram is wrapped
+  and sent to the server's UDP address, which forwards it to the other player. The host answers on whichever path a HELLO
+  arrives. The log says `netplay: connected through the re-psn relay`. The relay needs a server started with it; if it has
+  none, the session fails with exit code 65.
+- **`--netplay-relay`** skips the direct path, for tests and for players whose direct path fails.
+- The protocol between the players does not change; only the path under it does. Datagrams from the server that are
+  not the other player's are dropped.
+- The connection to the server stays open for the whole session (heartbeats, and the round trip is reported so the
+  host can see who lags), and the game leaves the room when the session ends. If the server connection is lost while the
+  session runs on the direct path, the game keeps playing and logs it once. On the relay, losing the server stops all sending,
+  so the session ends as a peer timeout does (exit code 61).
+
+| Variable | Meaning |
+| --- | --- |
+| `PSNR_SERVER` | `host[:port]`, used when `--netplay-server` is absent. With a server, `--netplay-host` always creates a room. |
+| `PSNR_TITLE` | The title ID the room is kept under. Default `SHAO00001_00`, which is provisional until it is confirmed for re-psn's games list. |
+| `PSNR_ROOM` | The room to join when `--netplay-room` is absent, only with `--netplay-server` on the command line. |
+| `PSNR_NAME` | The player's name on the server (3 to 16 of `A-Za-z0-9_-`, starting with a letter). Default `player1` (host) or `player2`. Two players on one server need different names. |
+
+Exit codes of a session that cannot start, besides 60 for the other start failures (no player joined, the games differ):
+62 the server cannot be reached or does not answer UDP, 63 the room was not found, is full or needs another version,
+64 the server refused the title ID, 65 the relay is needed or asked for and the server has none.
+Players behind the same router may find that the direct path fails (no hairpin); the relay then takes over.
 
 ### Desync check
 
@@ -243,6 +289,10 @@ Under the guest scheduler the hash is taken by the thread that holds the token w
 The line is a measurement. The session does not repair or stop.
 
 ## Files
+
+Source: `src/netplay/udp.*` (the socket, the handshake and the network thread), `src/netplay/rendezvous.*` (the re-psn
+connection, the room and the path choice) and `src/netplay/psnr/psnr.{c,h}`, the re-psn C client 0.17.0 under the MIT
+licence, vendored unchanged.
 
 A `.smrec` file has a JSON header, blocks of up to 256 frames and a footer.
 Each block and the header have a CRC32C. A file without its footer is incomplete and is refused.

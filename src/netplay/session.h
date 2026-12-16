@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include "core/input.h"
+#include "netplay/rendezvous.h"
 
 // Recording, replay and state hashes: the deterministic base of online play.
 // While a session is active, every input::Poll returns the fixed sample of the current frame.
@@ -22,11 +23,19 @@ struct Settings {
     std::string address;      // Join: the host's IPv4 address or name
     uint16_t port = 0;        // Host: the UDP port to listen on; Join: the host's port
     unsigned delay = 2;       // Host: input delay in frames, 1 to 8 (the guest takes the host's)
+    // server.enabled: the session meets through a re-psn server. Host: port is the local UDP port (0 picks one) and a room is
+    // created; Join: the room is server.room and address is unused.
+    rendezvous::Config server;
 };
 // Exit code when the replay conditions or the recording do not match.
 inline constexpr int kMismatch = 60;
 // Exit code when the peer stopped answering during an online session.
 inline constexpr int kPeerLost = 61;
+// Exit codes when an online session through a re-psn server cannot start (see StartExitCode).
+inline constexpr int kServerUnreachable = 62;  // no connection to the server, or no UDP answer from it
+inline constexpr int kRoomUnavailable = 63;    // the room was not found, is full or needs another version
+inline constexpr int kTitleRefused = 64;       // the server refused the title ID
+inline constexpr int kNoRelay = 65;            // the relay is needed (or asked for) and the server has none
 inline constexpr unsigned kDefaultHashEvery = 60;  // online desync check cadence when --hash-every is not given
 void Configure(const Settings& settings);
 // The live device poll that recording samples; set once by the controller layer.
@@ -49,6 +58,8 @@ void LogProbe(char tag, uint32_t caller, uint32_t thread, uint32_t ecx, uint32_t
 void CountServerSlot(uint32_t slot, uint32_t thread);
 // Opens the files and publishes frame 0. Called once the save folder is known, before boot.
 bool Start(const std::filesystem::path& save_directory, std::string& error);
+// The exit code for the last failed Start: kMismatch, or one of the server codes above.
+int StartExitCode();
 // The game-facing poll: the frame's sample while a session runs, otherwise the live device.
 input::Pad Poll(int port);
 // End of the guest's Swap: publishes the next frame's sample and hashes on schedule.

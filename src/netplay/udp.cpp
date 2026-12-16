@@ -141,6 +141,45 @@ bool SendBytes(Socket& socket, const Address& to, const std::vector<uint8_t>& by
 }
 }  // namespace
 
+Reply HostAnswer(const uint8_t* data, size_t size, const HostOffer& offer, const lockstep::Keys& keys,
+                 std::vector<uint8_t>& reply, Link& out, std::string& error) {
+    lockstep::Packet packet;
+    if (!lockstep::Parse(data, size, offer.session, packet) || packet.type != lockstep::Type::Hello) return Reply::Ignored;
+    const auto reason = lockstep::Compatibility(keys, packet.hello);
+    if (!reason.empty()) {
+        reply = lockstep::EncodeReject({reason});
+        error = "the joining player cannot play with this game: " + reason;
+        return Reply::Rejected;
+    }
+    lockstep::Accept accept;
+    accept.session = offer.session;
+    accept.seed = offer.seed;
+    accept.delay = offer.delay;
+    accept.saves = offer.saves;
+    out.accept = lockstep::EncodeAccept(accept);
+    reply = out.accept;
+    out.session = offer.session;
+    out.seed = offer.seed;
+    out.delay = offer.delay;
+    out.peer_saves = packet.hello.saves;
+    return Reply::Accepted;
+}
+
+Reply GuestRead(const uint8_t* data, size_t size, Link& out, std::string& error) {
+    lockstep::Packet packet;
+    if (!lockstep::Parse(data, size, 0, packet)) return Reply::Ignored;
+    if (packet.type == lockstep::Type::Reject) {
+        error = "the host refused this game: " + packet.reject.reason;
+        return Reply::Rejected;
+    }
+    if (packet.type != lockstep::Type::Accept) return Reply::Ignored;
+    out.session = packet.accept.session;
+    out.seed = packet.accept.seed;
+    out.delay = packet.accept.delay;
+    out.peer_saves = packet.accept.saves;
+    return Reply::Accepted;
+}
+
 bool HostHandshake(uint16_t port, const HostOffer& offer, const lockstep::Keys& keys, std::chrono::milliseconds wait,
                    Link& out, std::string& error) {
     auto socket = std::make_unique<Socket>();
@@ -150,26 +189,13 @@ bool HostHandshake(uint16_t port, const HostOffer& offer, const lockstep::Keys& 
     while (Clock::now() < deadline) {
         Address from;
         const int n = socket->Receive(buffer.data(), buffer.size(), from, 100);
-        lockstep::Packet packet;
-        if (n <= 0 || !lockstep::Parse(buffer.data(), size_t(n), offer.session, packet) || packet.type != lockstep::Type::Hello) continue;
-        const auto reason = lockstep::Compatibility(keys, packet.hello);
-        if (!reason.empty()) {
-            SendBytes(*socket, from, lockstep::EncodeReject({reason}));
-            error = "the joining player cannot play with this game: " + reason;
-            return false;
-        }
-        lockstep::Accept accept;
-        accept.session = offer.session;
-        accept.seed = offer.seed;
-        accept.delay = offer.delay;
-        accept.saves = offer.saves;
-        out.accept = lockstep::EncodeAccept(accept);
-        SendBytes(*socket, from, out.accept);
+        if (n <= 0) continue;
+        std::vector<uint8_t> reply;
+        const auto answer = HostAnswer(buffer.data(), size_t(n), offer, keys, reply, out, error);
+        if (answer == Reply::Ignored) continue;
+        SendBytes(*socket, from, reply);
+        if (answer == Reply::Rejected) return false;
         out.peer = from;
-        out.session = offer.session;
-        out.seed = offer.seed;
-        out.delay = offer.delay;
-        out.peer_saves = packet.hello.saves;
         out.socket = std::move(socket);
         return true;
     }
@@ -194,18 +220,11 @@ bool GuestHandshake(const std::string& host, uint16_t port, const lockstep::Hell
             if (left <= 0) break;
             Address from;
             const int n = socket->Receive(buffer.data(), buffer.size(), from, int(left));
-            lockstep::Packet packet;
-            if (n <= 0 || !(from == peer) || !lockstep::Parse(buffer.data(), size_t(n), 0, packet)) continue;
-            if (packet.type == lockstep::Type::Reject) {
-                error = "the host refused this game: " + packet.reject.reason;
-                return false;
-            }
-            if (packet.type != lockstep::Type::Accept) continue;
+            if (n <= 0 || !(from == peer)) continue;
+            const auto answer = GuestRead(buffer.data(), size_t(n), out, error);
+            if (answer == Reply::Ignored) continue;
+            if (answer == Reply::Rejected) return false;
             out.peer = peer;
-            out.session = packet.accept.session;
-            out.seed = packet.accept.seed;
-            out.delay = packet.accept.delay;
-            out.peer_saves = packet.accept.saves;
             out.socket = std::move(socket);
             return true;
         }
@@ -230,12 +249,33 @@ void Endpoint::Stop(bool bye) {
 }
 void Endpoint::Send(const std::vector<uint8_t>& bytes) {
     if (drop_every_ && ++datagrams_ % drop_every_ == 0) { ++dropped_; return; }
-    if (socket_->Send(peer_, bytes.data(), bytes.size())) ++sent_;
+    if (Transmit(bytes.data(), bytes.size())) ++sent_;
+}
+bool Endpoint::Transmit(const uint8_t* data, size_t size) {
+    if (!relay_) return socket_->Send(peer_, data, size);
+    if (server_lost_ || !transport_.wrap) return false;
+    wrapped_.resize(size + 64);
+    const size_t n = transport_.wrap(data, size, wrapped_.data(), wrapped_.size());
+    return n && socket_->Send(transport_.via, wrapped_.data(), n);
 }
 void Endpoint::Handle(const uint8_t* data, size_t size, const Address& from) {
-    if (!(from == peer_)) return;
+    const uint8_t* payload = data;
+    size_t payload_size = size;
+    bool wrapped = false;
+    if (from == peer_ && !relay_) {
+        if (transport_.is_control && transport_.is_control(data, size)) return;  // a punch of the peer
+    } else if (transport_.unwrap && from == transport_.via) {
+        // A relay datagram is itself a control-looking packet: unwrap first; the server's other packets (probe replies)
+        // do not unwrap and are dropped.
+        if (!transport_.unwrap(from, data, size, payload, payload_size)) return;
+        wrapped = true;
+    } else {
+        return;
+    }
     lockstep::Packet packet;
-    if (!lockstep::Parse(data, size, session_, packet)) return;
+    if (!lockstep::Parse(payload, payload_size, session_, packet)) return;
+    // The guest reached us only through the relay (our ACCEPT did not get through on the direct path): answer the same way.
+    if (wrapped && !relay_ && packet.type == lockstep::Type::Hello && !accept_.empty()) relay_ = true;
     state_.Heard();
     switch (packet.type) {
     case lockstep::Type::Input: ++received_; state_.Receive(packet.input); break;
@@ -248,6 +288,7 @@ void Endpoint::Run() {
     constexpr auto kResend = std::chrono::milliseconds(16);  // about one frame
     std::vector<uint8_t> buffer(2048);
     auto next = Clock::now();
+    auto next_tick = next + std::chrono::milliseconds(100);
     while (!stop_.load()) {
         Address from;
         int n = socket_->Receive(buffer.data(), buffer.size(), from, 1);
@@ -256,6 +297,10 @@ void Endpoint::Run() {
             n = socket_->Receive(buffer.data(), buffer.size(), from, 0);
         }
         const auto now = Clock::now();
+        if (transport_.tick && now >= next_tick) {
+            next_tick = now + std::chrono::milliseconds(100);
+            if (!transport_.tick(*socket_)) server_lost_ = true;
+        }
         // A new local frame is sent at once. Otherwise the pending INPUT goes out again only when kResend has passed
         // since the last send: while the frame boundary waits for the peer that is the resend of the frames it has not
         // acked, and when nothing is pending it is the keep-alive, so nothing is sent more often than that.
@@ -267,7 +312,8 @@ void Endpoint::Run() {
     if (bye_.load())
         for (int i = 0; i < 3; ++i) {
             const auto bytes = lockstep::EncodeBye({session_});
-            socket_->Send(peer_, bytes.data(), bytes.size());  // not counted for drops: the peer should hear it
+            Transmit(bytes.data(), bytes.size());  // not counted for drops: the peer should hear it
         }
+    if (transport_.close) transport_.close();
 }
 }  // namespace openshao::netplay::udp

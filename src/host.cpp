@@ -148,7 +148,23 @@ int Configure() {
             if (options.dump_at.empty()) invalid = true;
         }
         else if (arg == L"--input-script" && i + 1 < argc) options.input_script = argv[++i];
-        else if (arg == L"--netplay-host" && i + 1 < argc) options.net_host_port = unsigned(number(argv[++i], 65535));
+        else if (arg == L"--netplay-host" && i + 1 < argc) {
+            // PORT; 0 (a free local port) is for a session through a server, checked below
+            const wchar_t* value = argv[++i];
+            options.net_host = true;
+            options.net_host_port = std::wcscmp(value, L"0") == 0 ? 0 : unsigned(number(value, 65535));
+        }
+        else if (arg == L"--netplay-server" && i + 1 < argc) {
+            // HOST[:PORT]; the value itself is checked by netplay::rendezvous::Resolve
+            const std::wstring value = argv[++i];
+            if (value.empty()) invalid = true;
+            for (const wchar_t c : value) {
+                if (c <= L' ' || c > L'~') invalid = true;
+                else options.net_server.push_back(char(c));
+            }
+        }
+        else if (arg == L"--netplay-room" && i + 1 < argc) options.net_room = uint32_t(number(argv[++i], UINT32_MAX));
+        else if (arg == L"--netplay-relay") options.net_relay = true;
         else if (arg == L"--netplay-join" && i + 1 < argc) {
             // ADDRESS:PORT; an IPv4 address or a host name, split at the last colon
             const std::wstring value = argv[++i];
@@ -183,8 +199,24 @@ int Configure() {
     if (options.background && !explicit_timeout) options.timeout = 20;
     if (options.timeout > 600 && options.replay.empty()) invalid = true;
     if (!options.record.empty() && !options.replay.empty()) invalid = true;
-    const bool online = options.net_host_port || !options.net_join_address.empty();
-    if (options.net_host_port && !options.net_join_address.empty()) invalid = true;
+    // Online: a direct session (--netplay-host PORT, --netplay-join ADDRESS:PORT) or one through a re-psn server (--netplay-host
+    // with a server, or --netplay-room; --netplay-server alone joins the room of PSNR_ROOM).
+    const bool join_address = !options.net_join_address.empty();
+    const bool join_room = options.net_room || (!options.net_host && !join_address && !options.net_server.empty());
+    const bool online = options.net_host || join_address || join_room;
+    if (options.net_host && (join_address || options.net_room)) invalid = true;
+    if (join_address && (options.net_room || !options.net_server.empty() || options.net_relay)) invalid = true;
+    netplay::rendezvous::Config rooms;
+    if (!invalid && (options.net_host || join_room)) {
+        std::string room_error;
+        if (!netplay::rendezvous::Resolve(options.net_server, options.net_room, options.net_host, options.net_relay, rooms, room_error)) {
+            std::fprintf(stderr, "%s\n", room_error.c_str());
+            return 2;
+        }
+    }
+    if (join_room && !rooms.enabled) invalid = true;  // a room needs a server
+    if (options.net_host && !rooms.enabled && !options.net_host_port) invalid = true;  // port 0 is for a server session
+    if (options.net_relay && !rooms.enabled) invalid = true;
     if (options.net_delay && !online) invalid = true;
     // Netplay takes its input and seed from the session; --hash-every defaults to 60 and --hash-out is optional there.
     // An input script drives this PC's player from its port 0 column (unattended two-PC tests).
@@ -218,7 +250,7 @@ int Configure() {
            options.validate_disc || options.validate_language_pack)invalid=true;
     }
     if (invalid) {
-        std::fprintf(stderr, "Usage: OpenShao [--configure | --no-launcher | --setup] [--disc game.iso | --game folder] [--register-disc game.iso | --validate-disc game.iso] [--validate-language-pack] [--language-pack folder] [--paths] [--data-dir folder] [--save-dir folder | --portable-saves] [--record file.smrec [--seed number] [--input-script file] | --replay file.smrec] [--hash-every frames --hash-out report.jsonl] [--rng-log draws.txt] [--dump-at frame,frame,... --dump-dir folder] [--netplay-host port | --netplay-join address:port [--netplay-delay 1-8] [--input-script file] [--record file.smrec] [--hash-every frames] [--hash-out report.jsonl] [--rng-log draws.txt] [--dump-at frame,frame,... --dump-dir folder]]\n");
+        std::fprintf(stderr, "Usage: OpenShao [--configure | --no-launcher | --setup] [--disc game.iso | --game folder] [--register-disc game.iso | --validate-disc game.iso] [--validate-language-pack] [--language-pack folder] [--paths] [--data-dir folder] [--save-dir folder | --portable-saves] [--record file.smrec [--seed number] [--input-script file] | --replay file.smrec] [--hash-every frames --hash-out report.jsonl] [--rng-log draws.txt] [--dump-at frame,frame,... --dump-dir folder] [--netplay-host port | --netplay-join address:port | --netplay-room room] [--netplay-server host[:port] [--netplay-relay]] [--netplay-delay 1-8] [--input-script file] [--record file.smrec] [--hash-every frames] [--hash-out report.jsonl] [--rng-log draws.txt] [--dump-at frame,frame,... --dump-dir folder]]\n");
         return 2;
     }
 #ifdef _WIN32
@@ -272,9 +304,12 @@ int Configure() {
     session_settings.dump_dir = options.dump_dir;
     netplay::ParseDumpFrames(options.dump_at, session_settings.dump_frames);  // validated above; empty when not given
     session_settings.input_script = options.input_script;
-    if (options.net_host_port) {
+    session_settings.server = rooms;
+    if (options.net_host) {
         session_settings.online = netplay::session::Online::Host;
         session_settings.port = uint16_t(options.net_host_port);
+    } else if (rooms.enabled) {
+        session_settings.online = netplay::session::Online::Join;  // the room is rooms.room
     } else if (!options.net_join_address.empty()) {
         session_settings.online = netplay::session::Online::Join;
         session_settings.address = options.net_join_address;
@@ -309,7 +344,7 @@ bool OpenSaveDirectory(const std::wstring& name, std::filesystem::path& result, 
                 LOGE("netplay: %s", error.c_str());
                 logx::Flush();
                 std::fprintf(stderr, "%s\n", error.c_str());
-                std::exit(netplay::session::kMismatch);
+                std::exit(netplay::session::StartExitCode());
             }
             return true;
         }

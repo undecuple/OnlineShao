@@ -28,6 +28,7 @@
 #include "netplay/input_script.h"
 #include "netplay/lockstep.h"
 #include "netplay/recording.h"
+#include "netplay/rendezvous.h"
 #include "netplay/session_clock.h"
 #include "netplay/state_dump.h"
 #include "netplay/state_hash.h"
@@ -64,7 +65,8 @@ struct State {
     // only closes them.
     std::unique_ptr<lockstep::Lockstep> net;
     std::unique_ptr<udp::Endpoint> endpoint;
-    bool recording = false;   // the writer is open: Record, or Online with --record
+    std::unique_ptr<rendezvous::Rendezvous> rendezvous;  // the re-psn connection of a room session; the endpoint's thread owns it
+    bool recording = false;  // the writer is open: Record, or Online with --record
     bool peer_left = false;
     uint64_t long_waits = 0;  // frame waits that passed 250 ms
     uint32_t desync_frame = 0;  // first frame whose hashes differed; 0 for none
@@ -79,6 +81,16 @@ std::atomic<bool> g_rng_log{false};
 // started && !finished, and the session's seed: read per frame by the hooks, so not behind the lock.
 std::atomic<bool> g_active{false};
 std::atomic<uint32_t> g_seed{0};
+std::atomic<int> g_start_exit{kMismatch};  // the exit code of the last failed Start
+int ExitCodeFor(rendezvous::Failure failure) {
+    switch (failure) {
+    case rendezvous::Failure::Server: return kServerUnreachable;
+    case rendezvous::Failure::Room: return kRoomUnavailable;
+    case rendezvous::Failure::Title: return kTitleRefused;
+    case rendezvous::Failure::Relay: return kNoRelay;
+    default: return kMismatch;
+    }
+}
 input::Pad Neutral(int) { return {}; }
 input::Pad (*Live())(int) { const auto fn = g_live.load(); return fn ? fn : Neutral; }
 // Never destroyed: guest threads may still poll while the process exits.
@@ -256,20 +268,33 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
     const std::string saves = found == conditions.end() ? std::string() : found->second;
     const bool host = settings.online == Online::Host;
     udp::Link link;
+    udp::Transport transport;
+    const bool room = settings.server.enabled;
+    udp::HostOffer offer;
+    lockstep::Hello hello;
     if (host) {
         const auto now = uint64_t(std::chrono::system_clock::now().time_since_epoch().count());
-        udp::HostOffer offer;
         offer.seed = uint32_t(Mix64(now));
         offer.session = uint32_t(Mix64(now ^ 0x5E55105) >> 8) | 1;
         offer.delay = uint8_t(std::clamp(settings.delay, lockstep::kMinDelay, lockstep::kMaxDelay));
         offer.saves = saves;
-        LOGR("netplay: hosting on UDP port %u, waiting up to 120 s for the other player", unsigned(settings.port));
-        if (!udp::HostHandshake(settings.port, offer, keys, 120s, link, error)) return false;
     } else {
-        lockstep::Hello hello;
         hello.keys = keys;
         hello.digest = lockstep::Digest(keys);
         hello.saves = saves;
+    }
+    if (room) {
+        // The room, the hole punch and the handshake run in Run, on this thread; the connection then passes to the endpoint.
+        s.rendezvous = std::make_unique<rendezvous::Rendezvous>();
+        rendezvous::Failure failure = rendezvous::Failure::None;
+        if (!s.rendezvous->Run(settings.server, host, settings.port, offer, keys, hello, link, transport, failure, error)) {
+            g_start_exit.store(ExitCodeFor(failure));
+            return false;
+        }
+    } else if (host) {
+        LOGR("netplay: hosting on UDP port %u, waiting up to 120 s for the other player", unsigned(settings.port));
+        if (!udp::HostHandshake(settings.port, offer, keys, 120s, link, error)) return false;
+    } else {
         LOGR("netplay: joining %s:%u, retrying for up to 30 s", settings.address.c_str(), unsigned(settings.port));
         if (!udp::GuestHandshake(settings.address, settings.port, hello, 30s, link, error)) return false;
     }
@@ -277,6 +302,7 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
     seed = link.seed;
     s.net = std::make_unique<lockstep::Lockstep>(host ? 0 : 1, link.delay);
     s.endpoint = std::make_unique<udp::Endpoint>(*s.net, std::move(link.socket), link.peer, link.session);
+    if (room) s.endpoint->SetTransport(std::move(transport));
     if (host) s.endpoint->SetAccept(link.accept);
     s.endpoint->Start();
     LOGR("netplay: connected as player %d, input delay %u frames, seed %u", host ? 1 : 2, link.delay, seed);
@@ -415,6 +441,8 @@ uint32_t HostRandom(uint32_t site) {
     };
     return uint32_t(mix(mix(mix(s.seed) ^ site) ^ s.host_draws[site]++) >> 32);
 }
+
+int StartExitCode() { return g_start_exit.load(); }
 
 bool Start(const fs::path& save_directory, std::string& error) {
     auto& s = S();
