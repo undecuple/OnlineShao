@@ -61,3 +61,15 @@ X86_FUNC(sub_000F490E) {
     for (unsigned i = 0; i < 8; ++i) kernel::W16(out + i * 2, time[i]);
     LOGR("netplay: boot RNG seed time fixed by seed %u", seed);
 }
+
+// The game's RNG draw. With --rng-log each draw is listed with its frame, return address and guest
+// thread, which locates the first draw that differs between two runs.
+X86_EXTERN_FUNC(__imp__sub_0015A430);
+X86_FUNC(sub_0015A430) {
+    using namespace openshao::netplay;
+    if (session::LoggingRandom()) {
+        const auto* thread = kernel::Current();
+        session::LogRandomDraw(kernel::R32(ctx.esp), thread ? thread->id : 0);
+    }
+    __imp__sub_0015A430(ctx, base);
+}

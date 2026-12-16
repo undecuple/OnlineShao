@@ -37,6 +37,7 @@ struct State {
     RecordingReader reader;
     FrameInputs inputs;
     std::FILE* report = nullptr;
+    std::FILE* rng_log = nullptr;
     uint32_t frame = 0;  // boundaries passed; the published sample has this index
     unsigned hash_every = 0;
     uint32_t seed = 0;
@@ -46,6 +47,7 @@ struct State {
 std::atomic<input::Pad (*)(int)> g_live{nullptr};
 // Lets ordinary play read the live devices without taking the session lock.
 std::atomic<bool> g_requested{false};
+std::atomic<bool> g_rng_log{false};
 input::Pad Neutral(int) { return {}; }
 input::Pad (*Live())(int) { const auto fn = g_live.load(); return fn ? fn : Neutral; }
 // Never destroyed: guest threads may still poll while the process exits.
@@ -165,6 +167,11 @@ void FinishLocked(State& s) {
     s.finished = true;
     std::string error;
     if (s.mode == Mode::Record && !s.writer.Finish(error)) LOGE("netplay: %s", error.c_str());
+    if (s.rng_log) {
+        g_rng_log.store(false);
+        std::fclose(s.rng_log);
+        s.rng_log = nullptr;
+    }
     if (s.report) {
         const auto recorded = s.mode == Mode::Record ? s.writer.Frames() : s.reader.Frames();
         const std::string footer = "{\"end\":true,\"mode\":\"" + std::string(s.mode == Mode::Record ? "record" : "replay") +
@@ -192,6 +199,12 @@ bool Requested() { auto& s = S(); std::lock_guard guard(s.lock); return s.mode !
 bool Active() { auto& s = S(); std::lock_guard guard(s.lock); return s.started && !s.finished; }
 bool Replaying() { auto& s = S(); std::lock_guard guard(s.lock); return s.mode == Mode::Replay && s.started; }
 uint32_t Seed() { auto& s = S(); std::lock_guard guard(s.lock); return s.seed; }
+bool LoggingRandom() { return g_rng_log.load(std::memory_order_relaxed); }
+void LogRandomDraw(uint32_t caller, uint32_t thread) {
+    auto& s = S();
+    std::lock_guard guard(s.lock);
+    if (s.rng_log) std::fprintf(s.rng_log, "%u %08X %X\n", s.frame, caller, thread);
+}
 uint32_t HostRandom() {
     auto& s = S();
     std::lock_guard guard(s.lock);
@@ -235,6 +248,11 @@ bool Start(const fs::path& save_directory, std::string& error) {
             "\",\"hash_every\":" + std::to_string(s.hash_every) + ",\"block\":" + std::to_string(kHashBlock) + "}\n";
         std::fwrite(head.data(), 1, head.size(), s.report);
     }
+    if (!s.settings.rng_log.empty()) {
+        s.rng_log = OpenWrite(s.settings.rng_log);
+        if (!s.rng_log) { error = "cannot create the RNG log"; return false; }
+        g_rng_log.store(true);
+    }
     FrameSample first{};
     if (s.mode == Mode::Record) {
         first = LiveSample(Live());
@@ -268,6 +286,7 @@ void FrameBoundary() {
         std::lock_guard guard(s.lock);
         if (!s.started || s.finished) return;
         frame = ++s.frame;
+        if (s.rng_log) std::fflush(s.rng_log);
         if (s.report && s.hash_every && s.frame % s.hash_every == 0) WriteSnapshot(s);
         FrameSample next{};
         if (s.mode == Mode::Record) {
