@@ -17,6 +17,7 @@
 #include <thread>
 
 #include "host.h"
+#include "option_args.h"
 #include "cpu/x86_context.h"
 #include "core/log.h"
 #include "core/input.h"
@@ -34,6 +35,8 @@
 #include <limits>
 #include <memory>
 #include <algorithm>
+#include <string>
+#include <vector>
 
 namespace openshao {
 Options options;
@@ -83,6 +86,15 @@ int Configure() {
 #endif
         return support::RunWorker(task) == 0 ? 1 : 10;
     }
+    // --option=value is the same as --option value. The worker check above and its own argument stay as they are.
+    std::vector<std::wstring> expanded = cli::ExpandJoined(std::vector<std::wstring>(argv, argv + argc));
+    std::vector<wchar_t*> expanded_pointers;
+    for (auto& argument : expanded) expanded_pointers.push_back(argument.data());
+#ifdef _WIN32
+    LocalFree(argv);
+#endif
+    argc = int(expanded_pointers.size());
+    argv = expanded_pointers.data();
     bool invalid = false, explicit_timeout = false, seed_given = false;
     auto number=[&](const wchar_t* value,uint64_t maximum) {
         wchar_t* end=nullptr;errno=0;
@@ -193,9 +205,6 @@ int Configure() {
             else { options.timeout = unsigned(seconds); explicit_timeout = true; }
         } else invalid = true;
     }
-#ifdef _WIN32
-    LocalFree(argv);
-#endif
     if (options.background && !explicit_timeout) options.timeout = 20;
     if (options.timeout > 600 && options.replay.empty()) invalid = true;
     if (!options.record.empty() && !options.replay.empty()) invalid = true;
