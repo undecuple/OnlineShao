@@ -91,9 +91,12 @@ bool Job::Take(netplay::session::Match& match) {
 }
 
 void Job::Run() {
-    // The key is a hash of this build, its settings and its cache with mods off: it hashes the executable, so it is made here
-    // and not on the interface thread.
-    request_.compat_key = netplay::online::CompatKey(netplay::session::CompatibilityKeys());
+    // The compared values hash the game files, so they are made here and not on the interface thread. Quick play puts their key on
+    // its room at the server (strangers are never matched across differences); a friend-code game sends none and compares the two
+    // copies with each other once the room is made (Negotiate).
+    const auto keys = netplay::session::CompatibilityKeys();
+    const bool quick = request_.mode == rdv::MatchMode::Quick;
+    request_.compat_key = netplay::online::ServerKeyFor(quick, keys);
     rdv::MatchHooks hooks;
     hooks.cancelled = [this] { return cancel_.load(); };
     hooks.phase = [this](rdv::MatchPhase phase) {
@@ -113,19 +116,69 @@ void Job::Run() {
     auto rendezvous = std::make_unique<rdv::Rendezvous>();
     rdv::MatchResult result;
     const bool ok = rendezvous->Match(config_, request_, hooks, result);
-    std::lock_guard guard(lock_);
-    status_.detail = result.detail;
-    status_.error = result.error;
-    if (!ok) {
-        status_.phase = result.error == rdv::MatchError::Cancelled ? Phase::Cancelled : Phase::Failed;
-        return;  // `rendezvous` leaves the room and closes on the way out
+    {
+        std::lock_guard guard(lock_);
+        status_.detail = result.detail;
+        status_.error = result.error;
+        if (!ok) {
+            status_.phase = result.error == rdv::MatchError::Cancelled ? Phase::Cancelled : Phase::Failed;
+            return;  // `rendezvous` leaves the room and closes on the way out
+        }
+        status_.host = result.host;
+        status_.ping_ms = rendezvous->ServerRttMs();
     }
-    status_.host = result.host;
-    status_.ping_ms = rendezvous->ServerRttMs();
+    bool unchecked = false;
+    std::vector<std::string> fields;
+    if (!quick) {
+        {
+            std::lock_guard guard(lock_);
+            status_.phase = Phase::Checking;
+        }
+        rdv::NegotiateHooks check;
+        check.cancelled = [this] { return cancel_.load(); };
+        check.differences = [this](const std::vector<std::string>& found) {
+            std::lock_guard guard(lock_);
+            status_.fields = found;
+            status_.words = netplay::lockstep::WordsList(found);
+            status_.phase = Phase::Mismatch;
+        };
+        check.choice = [this] { return choice_.load(); };
+        rdv::Negotiation negotiation;
+        const bool go = rendezvous->Negotiate(config_, result.host, keys, check, negotiation);
+        std::lock_guard guard(lock_);
+        status_.detail = negotiation.detail;
+        if (!go) {
+            using N = rdv::Negotiated;
+            switch (negotiation.result) {
+            case N::LocalDeclined:
+            case N::Cancelled: status_.error = rdv::MatchError::Cancelled; status_.phase = Phase::Cancelled; return;
+            case N::PeerDeclined: status_.error = rdv::MatchError::PeerDeclined; break;
+            case N::TimedOut: status_.error = rdv::MatchError::NoAnswer; break;
+            // A REJECT: another protocol (older builds word it their own way). Mods are off online, so that reason is something else.
+            case N::Refused: status_.error = negotiation.detail.rfind("mods are turned off", 0) == 0 ? rdv::MatchError::Other : rdv::MatchError::Protocol; break;
+            default: status_.error = rdv::MatchError::Server; break;
+            }
+            status_.phase = Phase::Failed;
+            return;
+        }
+        unchecked = negotiation.result == rdv::Negotiated::Agreed;
+        fields = negotiation.fields;
+    }
+    std::lock_guard guard(lock_);
     match_.rendezvous = std::move(rendezvous);
     match_.server = config_;
     match_.host = result.host;
     match_.delay = delay_;
+    match_.unchecked = unchecked;
+    match_.differences = std::move(fields);
     status_.phase = Phase::Ready;
 }
+
+void Job::Agree() {
+    choice_.store(1);
+    std::lock_guard guard(lock_);
+    status_.agreed = true;
+}
+
+void Job::Decline() { choice_.store(-1); }
 }  // namespace openshao::launcher::lobby

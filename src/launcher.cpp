@@ -391,6 +391,9 @@ struct Session {
             case E::TooManyCodes: return "online.error_too_many_codes";
             case E::Incompatible: return "online.error_incompatible";
             case E::NoKeys: return "online.error_nokeys";
+            case E::Protocol: return "online.error_protocol";
+            case E::PeerDeclined: return "online.error_peer_declined";
+            case E::NoAnswer: return "online.error_no_answer";
             case E::Timeout: return "online.error_timeout";
             default: return "online.error_other";
         }
@@ -929,10 +932,31 @@ void OnlinePage(Session& s, const Canvas& c, float W, float H) {
         ImGui::PopStyleColor(3);
         const char* join = T("online.join");
         if (Button("Join##online", c, 400, 500, 400 + ButtonWidth(c, join, 180), 542, join, false) || entered) s.JoinFromCode();
+    } else if (status.phase == lobby::Phase::Mismatch) {
+        // A friend-code game whose copies differ: the differences, the disclaimer, and the choice. The match goes on only when both
+        // players chose Play anyway; after this player did, it waits for the other.
+        c.Text(Weight::SemiBold, 22, left, 322, Rgb(color::Warning), T("online.mismatch_title"));
+        const std::string differ = F("online.mismatch_differ", {{"differences", status.words}});
+        c.Text(Weight::Medium, 19, left, 358, Rgb(color::Paper), differ.c_str(), W - 96);
+        c.Text(Weight::Regular, 18.5f, left, 410, Rgb(color::Mist), T("online.mismatch_disclaimer"), W - 96);
+        float cancel_top = 500;
+        if (status.agreed) {
+            UpdateSpinner(c, left + 8, 513);
+            c.Text(Weight::Medium, 22, left + 28, 500, Rgb(color::Paper), T("online.mismatch_waiting"));
+            cancel_top = 556;
+        } else {
+            const char* anyway = T("online.mismatch_play");
+            const float anyway_width = ButtonWidth(c, anyway, 180);
+            if (Button("Play anyway##online", c, left, 500, left + anyway_width, 542, anyway, true)) s.online_job->Agree();
+            cancel_top = 556;
+        }
+        const char* cancel = T("common.cancel");
+        if (Button("Cancel##online-mismatch", c, left, cancel_top, left + ButtonWidth(c, cancel, 140), cancel_top + 42, cancel, false)) s.online_job->Decline();
     } else {
         using Phase = lobby::Phase;
-        const bool private_room = !status.code.empty();
+        const bool private_room = !status.code.empty() && status.phase != Phase::Checking;
         const char* line = status.phase == Phase::Connecting ? T("online.connecting") :
+                           status.phase == Phase::Checking ? T("online.checking") :
                            private_room ? T("online.waiting_friend") : T("online.searching");
         UpdateSpinner(c, left + 8, 357);
         c.Text(Weight::Medium, 22, left + 28, 344, Rgb(color::Paper), line);
@@ -1589,6 +1613,8 @@ private:
             s.JoinFromCode();
         }
         else if (command == "online-cancel") s.CancelOnline();
+        else if (command == "online-agree") { if (s.online_job) s.online_job->Agree(); }
+        else if (command == "online-decline") { if (s.online_job) s.online_job->Decline(); }
         else if (command == "mod-remove") {
             for (const auto& mod : mods::DisplayMods(s.mods->View())) if (mod.id == argument) s.RemoveMod(mod);
         }

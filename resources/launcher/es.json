@@ -189,6 +189,15 @@
     "online.error_nokeys": "This server is too old to match players safely.",
     "online.error_timeout": "Nobody joined in time.",
     "online.error_other": "Online play could not start.",
+    "online.checking": "Checking that your games match...",
+    "online.mismatch_title": "Your games are not the same",
+    "online.mismatch_differ": "Differences: {differences}.",
+    "online.mismatch_disclaimer": "Your games differ. Playing anyway may go out of sync, freeze or crash. If it goes out of sync, the status line shows the frame. Both players must agree.",
+    "online.mismatch_play": "Play anyway",
+    "online.mismatch_waiting": "Waiting for the other player...",
+    "online.error_protocol": "The other player runs an OnlineShao version that can't connect to yours.",
+    "online.error_peer_declined": "The other player cancelled.",
+    "online.error_no_answer": "No answer from the other player.",
     "online.error_no_game": "Choose the game first, on the Play page."
   }
 }
