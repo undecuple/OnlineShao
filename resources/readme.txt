@@ -161,5 +161,9 @@ Contributing: https://github.com/OAleex/OpenShao#contributing
 OpenShao accepts AI assistance. Contributors must understand, review and test their work.
 AI policy: https://github.com/OAleex/OpenShao#ai-usage
 
+OnlineShao is a fork of OpenShao by OAleex and contributors (https://github.com/OAleex/OpenShao).
+Source of this build: https://github.com/undecuple/OnlineShao/tree/v0.6.0-online.1
+The online code includes the re-psn C client (MIT, licenses/re-psn-client-MIT.txt).
+
 Code license: GPL-2.0-or-later. See licenses/LICENSE.txt and the other notices in licenses/.
 The license does not cover the original game or its assets.
