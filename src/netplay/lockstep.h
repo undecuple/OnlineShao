@@ -30,7 +30,9 @@ struct Hello {
     uint64_t digest = 0;   // Digest(keys)
     std::string saves;     // save folder fingerprint: compared for a warning only
     Keys keys;             // the values behind the digest, so the host can name the differing ones
+    uint8_t stage = 0;     // kStageBoot: the handshake at game boot, answered by ACCEPT; kStageCheck: the launcher's check of a friend-code match, answered by MISMATCH
 };
+inline constexpr uint8_t kStageBoot = 0, kStageCheck = 1;
 struct Accept {
     uint32_t session = 0, seed = 0;
     uint8_t delay = 0;

@@ -195,6 +195,11 @@ void Handshake() {
               error.find(lockstep::kProtocolRefusal) != std::string::npos, "another protocol is refused even after both agreed");
         Check(lockstep::Parse(reply.data(), reply.size(), 0, packet) && packet.type == lockstep::Type::Reject &&
               packet.reject.reason == lockstep::kProtocolRefusal, "the REJECT carries the version message");
+        auto check = hello;
+        check.stage = lockstep::kStageCheck;
+        bytes = lockstep::EncodeHello(check);
+        Check(udp::HostAnswer(bytes.data(), bytes.size(), allowed, keys, reply, link, error) == udp::Reply::Ignored,
+              "the launcher's check HELLO is not the boot handshake");
     }
     {  // nobody answers
         udp::Socket silent;

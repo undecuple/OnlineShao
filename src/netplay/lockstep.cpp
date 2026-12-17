@@ -86,6 +86,7 @@ std::vector<uint8_t> EncodeHello(const Hello& hello) {
         w.Str(key);
         w.Str(value);
     }
+    w.U8(hello.stage);
     return w.out;
 }
 std::vector<uint8_t> EncodeAccept(const Accept& accept) {
@@ -154,6 +155,8 @@ bool Parse(const uint8_t* data, size_t size, uint32_t session, Packet& out) {
             auto value = r.Str();
             if (r.ok) h.keys[std::move(key)] = std::move(value);
         }
+        h.stage = r.U8();
+        if (h.stage != kStageBoot && h.stage != kStageCheck) return false;
         break;
     }
     case uint8_t(Type::Accept): {

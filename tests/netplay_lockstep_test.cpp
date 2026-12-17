@@ -47,6 +47,13 @@ void RoundTrips() {
     Check(Parses(EncodeHello(hello), p) && p.type == Type::Hello && p.hello.protocol == kProtocol &&
           p.hello.digest == hello.digest && p.hello.saves == hello.saves && p.hello.keys == hello.keys, "HELLO round trip");
     Check(Parses(EncodeHello(hello), p, 0) && p.type == Type::Hello, "HELLO does not depend on the session");
+    Check(p.hello.stage == kStageBoot, "a HELLO is for the boot handshake unless it says otherwise");
+    hello.stage = kStageCheck;
+    Check(Parses(EncodeHello(hello), p, 0) && p.hello.stage == kStageCheck, "HELLO carries its stage");
+    auto bad_stage = EncodeHello(hello);
+    bad_stage.back() = 9;
+    Check(Rejects(bad_stage), "a HELLO with an unknown stage is rejected");
+    hello.stage = kStageBoot;
 
     Accept accept;
     accept.session = kSession; accept.seed = 0xDEADBEEF; accept.delay = 5; accept.saves = "host-saves";

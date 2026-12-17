@@ -117,6 +117,9 @@ enum class MatchError {
     TooManyCodes,  // the server closed the connection: too many wrong codes
     Incompatible,  // another build, system or game files (ERROR 11)
     NoKeys,        // the server does not know compatibility keys, so players could not be told apart
+    Protocol,      // the other player's OnlineShao speaks another protocol: such players never play
+    PeerDeclined,  // friend-code copies differ and the other player chose Cancel
+    NoAnswer,      // friend-code copies differ and the other player did not answer in time
     Timeout,       // nobody came
     Other,
 };
@@ -126,6 +129,30 @@ struct MatchResult {
     std::string code;       // the private room's code (host of a private room)
     MatchError error = MatchError::None;
     std::string detail;     // for the log
+};
+
+// The check of a friend-code match before the game starts (Rendezvous::Negotiate): the two copies compare their compatibility keys
+// over the peer's path (HELLO at stage kStageCheck, answered by MISMATCH) and, when they differ, both choose Play anyway (AGREE)
+// or Cancel (DECLINE); see docs/NETPLAY.md.
+enum class Negotiated {
+    Same,          // the copies agree: nothing to choose
+    Agreed,        // they differ and both chose Play anyway
+    LocalDeclined, // this player chose Cancel
+    PeerDeclined,  // the other player chose Cancel
+    TimedOut,      // nobody answered in time
+    Refused,       // another protocol, or mods: the REJECT's reason is in `detail`
+    Cancelled,     // the launcher cancelled (the Job's cancel)
+    Failed,        // the server or the path was lost; `detail` says
+};
+struct NegotiateHooks {
+    std::function<bool()> cancelled;                                   // polled; true ends the check with Negotiated::Cancelled
+    std::function<void(const std::vector<std::string>&)> differences;  // once, as soon as the differing keys are known (never when the copies agree)
+    std::function<int()> choice;                                       // polled: 0 not chosen yet, 1 Play anyway, -1 Cancel
+};
+struct Negotiation {
+    Negotiated result = Negotiated::Failed;
+    std::vector<std::string> fields;  // the differing keys (lockstep::DifferingFields order)
+    std::string detail;               // for the log
 };
 
 // The connection to the server and the room.
@@ -142,6 +169,10 @@ public:
     // handshake, and a thread keeps the connection alive until Run starts. On failure everything is closed.
     bool Match(const Config& config, const MatchRequest& request, const MatchHooks& hooks, MatchResult& result);
     bool Matched() const { return matched_; }
+    // After a successful Match of a friend-code room (no compatibility key on the server): compares the two copies with the other
+    // player over the UDP path (direct, then the relay) and, when they differ, waits for both players' choice (`hooks.choice`).
+    // Blocks, on the thread that called Match. True for Same and Agreed; the keepalive runs again when it returns.
+    bool Negotiate(const Config& config, bool host, const lockstep::Keys& keys, const NegotiateHooks& hooks, Negotiation& out);
     // The round trip to the server as the owning thread last measured it, -1 when unknown; safe to call from any thread.
     int ServerRttMs() const { return rtt_.load(); }
     // Twice that, standing in for the round trip to the other player (ASSUMPTION: both are about as far from the server).
@@ -155,6 +186,7 @@ private:
     bool RunSetup(const Config& config, bool host, uint16_t local_port, const udp::HostOffer& offer, const lockstep::Keys& keys,
                   const lockstep::Hello& hello, udp::Link& link, udp::Transport& transport, Failure& failure, std::string& error);
     bool MatchSetup(const Config& config, const MatchRequest& request, const MatchHooks& hooks, MatchResult& result);
+    bool NegotiateRun(const Config& config, bool host, const lockstep::Keys& keys, const NegotiateHooks& hooks, Negotiation& out);
     bool SearchRooms(std::vector<online::RoomEntry>& rooms, MatchResult& result);
     online::JoinOutcome TryJoin(uint8_t type, const uint8_t* body, uint32_t length, MatchResult& result);
     bool CreateRoom(MatchResult& result);

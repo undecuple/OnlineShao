@@ -26,6 +26,7 @@ constexpr milliseconds kGuestWait{30000};       // for the host's ACCEPT, as in 
 constexpr milliseconds kProbeEvery{15000};      // the server's mapping must not go idle (psnr.h)
 constexpr milliseconds kServiceEvery{100};
 constexpr milliseconds kPunchEvery{250};
+constexpr milliseconds kLinger{1500};           // after the check is decided, this side keeps answering in case its last message was lost
 
 bool ValidName(const std::string& name) {
     if (name.size() < 3 || name.size() > PSNR_ONLINE_ID_MAX) return false;
@@ -476,6 +477,179 @@ bool Rendezvous::RunSetup(const Config& config, bool host, uint16_t local_port, 
     return true;
 }
 
+bool Rendezvous::Negotiate(const Config& config, bool host, const lockstep::Keys& keys, const NegotiateHooks& hooks, Negotiation& out) {
+    out = Negotiation{};
+    if (!matched_ || !socket_ || !client_ || host != matched_host_) {
+        out.detail = "the match is not ready for the check";
+        return false;
+    }
+    StopKeepAlive();  // this thread owns the connection and the socket until the check is over
+    const bool ok = NegotiateRun(config, host, keys, hooks, out);
+    if (socket_ && client_) StartKeepAlive();
+    return ok;
+}
+
+bool Rendezvous::NegotiateRun(const Config& config, bool host, const lockstep::Keys& keys, const NegotiateHooks& hooks, Negotiation& out) {
+    udp::Socket& socket = *socket_;
+    udp::Transport relay;
+    if (psnr_relay_available(client_) != 0) relay = RelayTransport(client_, &peer_, server_);
+    relay.via = server_;
+    relay.relay = false;
+    const bool have_relay = relay.wrap && relay.unwrap;
+    uint8_t punch[PSNR_UDP_PUNCH_LEN];
+    psnr_punch_packet(client_, punch);
+    const std::vector<uint8_t> punch_bytes(punch, punch + sizeof(punch));
+    lockstep::Hello hello;
+    hello.keys = keys;
+    hello.digest = lockstep::Digest(keys);
+    hello.stage = lockstep::kStageCheck;
+    const std::vector<uint8_t> hello_bytes = lockstep::EncodeHello(hello);
+
+    const auto start = Clock::now();
+    const auto first_deadline = start + (host ? kHostWait : kGuestWait);  // for the other side's first message
+    auto next_service = start, next_send = start;
+    lockstep::Agreement agreement(start);
+    bool known = false, finished = false, reply_known = false, reply_wrapped = false, announced = false;
+    udp::Address reply_to;
+    std::vector<std::string> fields;
+    int peer_choice = 0;  // what the other side said, whether or not we knew the fields yet: 1 agree, -1 decline
+    Negotiated final_result = Negotiated::Failed;
+    auto linger_until = start;
+    std::vector<uint8_t> buffer(2048);
+
+    // Where a message goes: back the way the last datagram of the peer came; before that (the guest's first HELLOs) direct, with a
+    // punch, until kDirectWait has passed, then through the relay, as GuestHello does.
+    const auto send = [&](const std::vector<uint8_t>& bytes) {
+        if (reply_known) { SendOn(socket, relay, reply_wrapped, reply_to, bytes); return; }
+        const bool use_relay = config.relay_only || Clock::now() - start >= kDirectWait;
+        if (use_relay) SendOn(socket, relay, true, udp::Address{}, bytes);
+        else if (peer_.endpoint.ip) SendOn(socket, relay, false, peer_.endpoint, bytes);
+    };
+    // The fields are known: show them (once) and take what the other side already said.
+    const auto learn = [&](const std::vector<std::string>& found) {
+        known = true;
+        fields = found;
+        out.fields = found;
+        if (found.empty()) {
+            finished = true;
+            final_result = Negotiated::Same;
+            linger_until = Clock::now() + kLinger;
+            return;
+        }
+        agreement = lockstep::Agreement(Clock::now());
+        if (peer_choice) agreement.Peer(peer_choice > 0);
+        if (hooks.differences && !announced) hooks.differences(found);
+        announced = true;
+    };
+
+    for (;;) {
+        const auto now = Clock::now();
+        if (hooks.cancelled && hooks.cancelled()) {
+            if (known && reply_known && !fields.empty()) for (int i = 0; i < 3; ++i) send(lockstep::EncodeDecline());
+            out.result = Negotiated::Cancelled;
+            out.detail = "cancelled";
+            return false;
+        }
+        if (now >= next_service) {
+            next_service = now + kServiceEvery;
+            if (!Service(socket, &peer_)) {
+                out.result = Negotiated::Failed;
+                out.detail = "the connection to the re-psn server was lost";
+                return false;
+            }
+        }
+        if (!known && now >= first_deadline) {
+            out.result = Negotiated::TimedOut;
+            out.detail = host ? "the other player's copy did not report within the wait" : "the host did not answer the check within the wait";
+            return false;
+        }
+        if (finished && now >= linger_until) {
+            out.result = final_result;
+            return final_result == Negotiated::Same || final_result == Negotiated::Agreed;
+        }
+        if (known && !fields.empty() && !finished) {
+            if (const int choice = hooks.choice ? hooks.choice() : 0) agreement.Local(choice > 0);
+            switch (agreement.Poll(now)) {
+            case lockstep::Verdict::Waiting: break;
+            case lockstep::Verdict::Go: finished = true; final_result = Negotiated::Agreed; linger_until = now + kLinger; break;
+            case lockstep::Verdict::LocalDeclined: finished = true; final_result = Negotiated::LocalDeclined; linger_until = now + kLinger; break;
+            case lockstep::Verdict::PeerDeclined:
+                out.result = Negotiated::PeerDeclined;
+                out.detail = "the other player chose Cancel";
+                return false;
+            case lockstep::Verdict::TimedOut:
+                out.result = Negotiated::TimedOut;
+                out.detail = "the other player did not choose within 60 s";
+                return false;
+            }
+        }
+
+        if (now >= next_send) {
+            next_send = now + kPunchEvery;
+            const bool direct = !config.relay_only && now - start < kDirectWait;
+            if (!host && !known && !direct && !have_relay) {
+                out.result = Negotiated::Failed;
+                out.detail = "no direct connection to the host, and the re-psn server offers no relay";
+                return false;
+            }
+            if (!reply_known && peer_.endpoint.ip && direct && !punch_bytes.empty()) socket.Send(peer_.endpoint, punch_bytes.data(), punch_bytes.size());
+            const bool declined = finished && final_result == Negotiated::LocalDeclined;
+            if (!host) {
+                // The guest asks until it knows, and goes on asking while it decides, so the path stays open and a lost MISMATCH is sent again.
+                if (known && declined) send(lockstep::EncodeDecline());
+                else if (known && agreement.LocalAgreed()) send(lockstep::EncodeAgree());
+                else send(hello_bytes);
+            } else if (known && !fields.empty()) {
+                lockstep::Differences shown;
+                shown.fields = fields;
+                send(lockstep::EncodeMismatch(shown));  // the guest needs the fields before it can answer
+                if (declined) send(lockstep::EncodeDecline());
+                else if (agreement.LocalAgreed()) send(lockstep::EncodeAgree());
+            }
+        }
+
+        udp::Address from;
+        const int n = socket.Receive(buffer.data(), buffer.size(), from, 20);
+        if (n <= 0 || !peer_.user) continue;
+        const uint8_t* payload = nullptr;
+        size_t payload_size = 0;
+        bool wrapped = false;
+        if (!PeerPayload(from, buffer.data(), size_t(n), peer_, relay, config.relay_only, payload, payload_size, wrapped)) continue;
+        lockstep::Packet packet;
+        if (!lockstep::Parse(payload, payload_size, 0, packet)) continue;
+        if (packet.type == lockstep::Type::Reject) {
+            out.result = Negotiated::Refused;
+            out.detail = packet.reject.reason;
+            return false;
+        }
+        reply_known = true;
+        reply_wrapped = wrapped;
+        reply_to = from;
+        if (packet.type == lockstep::Type::Hello && host && packet.hello.stage == lockstep::kStageCheck) {
+            std::string reason = lockstep::ProtocolRefusal(packet.hello);
+            if (reason.empty()) reason = lockstep::ModsRefusal(packet.hello);
+            if (!reason.empty()) {
+                for (int i = 0; i < 3; ++i) send(lockstep::EncodeReject({reason}));
+                out.result = Negotiated::Refused;
+                out.detail = reason;
+                return false;
+            }
+            if (!known) learn(lockstep::DifferingFields(keys, packet.hello));
+            lockstep::Differences shown;
+            shown.fields = fields;
+            send(lockstep::EncodeMismatch(shown));  // empty when the copies agree
+        } else if (packet.type == lockstep::Type::Mismatch && !host) {
+            if (!known) {
+                learn(packet.differences.fields);
+                if (final_result == Negotiated::Same) { out.result = Negotiated::Same; return true; }
+            }
+        } else if (packet.type == lockstep::Type::Agree || packet.type == lockstep::Type::Decline) {
+            peer_choice = packet.type == lockstep::Type::Agree ? 1 : -1;
+            if (known && !fields.empty()) agreement.Peer(peer_choice > 0);
+        }
+    }
+}
+
 namespace {
 constexpr milliseconds kLobbyWait{600000};  // Quick play and a private room wait this long for another player
 constexpr milliseconds kRescanEvery{5000};  // a waiting Quick play host looks for an older room this often
@@ -538,10 +712,14 @@ bool Rendezvous::MatchSetup(const Config& config, const MatchRequest& request, c
     if (!Connect(config, *socket_, failure, error))
         return Fail(result, failure == Failure::Title ? MatchError::Title : failure == Failure::Other ? MatchError::Name : MatchError::Server, error);
     relay_available_ = psnr_relay_available(client_) != 0;
-    // The key comes before any room request: a room only holds players of one build, settings and cache.
-    const int key = psnr_set_compat_key(client_, request.compat_key.c_str(), int(kRequestWait.count()));
-    if (key == PSNR_E_BAD_REQUEST) return Fail(result, MatchError::NoKeys, "the server does not support compatibility keys");
-    if (key != 0) return Fail(result, MatchError::Server, "SET_COMPAT_KEY failed (" + std::to_string(key) + ")");
+    // Quick play sends its key before any room request: a room only holds players of one build, system and game files, and
+    // strangers are never matched across differences. A friend-code game has no key (the request's is empty): the server never
+    // refuses it, and the two copies compare themselves in Negotiate.
+    if (!request.compat_key.empty()) {
+        const int key = psnr_set_compat_key(client_, request.compat_key.c_str(), int(kRequestWait.count()));
+        if (key == PSNR_E_BAD_REQUEST) return Fail(result, MatchError::NoKeys, "the server does not support compatibility keys");
+        if (key != 0) return Fail(result, MatchError::Server, "SET_COMPAT_KEY failed (" + std::to_string(key) + ")");
+    }
     if (Cancelled(hooks)) return Fail(result, MatchError::Cancelled, "cancelled");
     if (!ProbeServer(*socket_)) return Fail(result, MatchError::Server, "no answer to the UDP probe on port " + std::to_string(server_.port));
     if (hooks.link) hooks.link(ServerRttMs(), relay_available_);
