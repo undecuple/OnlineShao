@@ -117,8 +117,8 @@ player runs an OnlineShao version that can't connect to yours." Both of you need
   shows as short stops; a higher input delay helps.
 - **No spectators**, no more than two players, and no friends list. Use a room code to play with someone you know.
 - **A session opens on the Versus roster.** Both games skip the intro movies and the title and start on the Versus character
-  select, with player 1 (the host) on pad 1 and player 2 on pad 2. Back leaves the roster for the main menu. A full match
-  started from this roster has not been tested yet. Fighters still locked in your save show their unlock hint instead. If
+  select, with player 1 (the host) on pad 1 and player 2 on pad 2. Back leaves the roster for the main menu. Each player
+  picks a fighter in their own game, and the match starts. Fighters still locked in your save show their unlock hint instead. If
   your save folders differ, the log warns that the Versus rosters may differ and the session may drift.
 - **What must match: same release, same system, same game files.** Your language, controls, mouse, window and graphics
   options, volume, Discord and update settings are yours and may differ. In Quick play, a player whose release, system or

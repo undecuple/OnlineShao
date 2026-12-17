@@ -20,8 +20,8 @@ It is an early test:
 - Mods are turned off online.
 - Your own settings (language, controls, volume, display) do not need to
   match. The host's gameplay options apply for the match.
-- A match opens on the Versus character select. A full match started from
-  there has not been tested yet.
+- A match opens on the Versus character select. Both players pick their
+  fighter there; fighters still locked in your save cannot be picked.
 The launcher connects to the re-psn server play.undecuple.com:36100 by
 default. That server sees your network address and a random player name.
 Offline play is the same as OpenShao 0.6.0.
