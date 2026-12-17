@@ -28,6 +28,7 @@ struct Settings {
     double deadzone = .15;
     bool vsync = true, bloom_effect = false, show_fps = false, rumble = true;
     bool screenshot_notifications = true; // Top-right notice after a photo or an F12 screenshot.
+    bool show_online_status = true; // Bottom-right status line (player, path, ping, delay) during an online session.
     bool scorpion_unfiltered = false;
     bool restore_dialogue = true;
     bool cinematic_bars = false;

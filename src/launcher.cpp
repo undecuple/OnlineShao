@@ -1739,6 +1739,7 @@ void Save(void* raw) {
     table.insert_or_assign("aspect_ratio",current.aspect_ratio);
     table.insert_or_assign("show_fps", performance::Visible()); controller::Save(raw);
     table.insert_or_assign("screenshot_notifications", current.screenshot_notifications);
+    table.insert_or_assign("show_online_status", current.show_online_status);
     const auto extras = Merge({}, current);
     table.insert_or_assign("enhancements", *extras["enhancements"].as_table());
     table.insert_or_assign("game", *extras["game"].as_table());

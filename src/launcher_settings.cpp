@@ -34,6 +34,7 @@ Settings Read(const toml::table& table) {
     s.bloom_effect = table["bloom_effect"].value_or(table["blur"].value_or(table["bloom"].value_or(s.bloom_effect)));
     s.show_fps = table["show_fps"].value_or(s.show_fps);
     s.screenshot_notifications = table["screenshot_notifications"].value_or(s.screenshot_notifications);
+    s.show_online_status = table["show_online_status"].value_or(s.show_online_status);
     s.scorpion_unfiltered = table["enhancements"]["scorpion_unfiltered"].value_or(s.scorpion_unfiltered);
     s.restore_dialogue = table["enhancements"]["restore_dialogue"].value_or(s.restore_dialogue);
     s.cinematic_bars = table["enhancements"]["cinematic_bars"].value_or(s.cinematic_bars);
@@ -88,6 +89,7 @@ toml::table Merge(toml::table table, const Settings& s) {
     table.insert_or_assign("bloom_effect", s.bloom_effect);
     table.insert_or_assign("show_fps", s.show_fps);
     table.insert_or_assign("screenshot_notifications", s.screenshot_notifications);
+    table.insert_or_assign("show_online_status", s.show_online_status);
     auto enhancements = table["enhancements"].as_table() ? *table["enhancements"].as_table() : toml::table{};
     enhancements.insert_or_assign("scorpion_unfiltered", s.scorpion_unfiltered);
     enhancements.insert_or_assign("restore_dialogue", s.restore_dialogue);
