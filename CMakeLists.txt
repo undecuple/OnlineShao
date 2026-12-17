@@ -191,6 +191,11 @@ add_executable(netplay_lockstep_test tests/netplay_lockstep_test.cpp src/netplay
 target_include_directories(netplay_lockstep_test PRIVATE src "${OPENSHAO_RECOMP_SDK}/runtime")
 target_link_libraries(netplay_lockstep_test PRIVATE Threads::Threads)
 add_test(NAME netplay_lockstep COMMAND netplay_lockstep_test)
+add_executable(netplay_session_gpu_test tests/netplay_session_gpu_test.cpp src/netplay/session_gpu.cpp src/netplay/session_clock.cpp
+    "${OPENSHAO_RECOMP_SDK}/runtime/core/log.cpp")
+target_include_directories(netplay_session_gpu_test PRIVATE src "${OPENSHAO_RECOMP_SDK}/runtime")
+target_link_options(netplay_session_gpu_test PRIVATE -fuse-ld=lld)
+add_test(NAME netplay_session_gpu COMMAND netplay_session_gpu_test)
 add_executable(netplay_launcher_online_test tests/netplay_launcher_online_test.cpp src/netplay/online.cpp src/netplay/lockstep.cpp src/netplay/state_hash.cpp)
 target_include_directories(netplay_launcher_online_test PRIVATE src "${OPENSHAO_RECOMP_SDK}/runtime")
 target_link_libraries(netplay_launcher_online_test PRIVATE Threads::Threads)
