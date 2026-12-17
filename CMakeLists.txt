@@ -439,7 +439,7 @@ set_source_files_properties("${HOST_ADAPTED}/main.cpp" PROPERTIES COMPILE_DEFINI
 target_compile_options(OpenShao PRIVATE -fno-strict-aliasing -march=x86-64-v2)
 if(MINGW)
     # The MinGW linker has no /MANIFESTINPUT: resources/app.rc embeds the manifest instead.
-    target_link_options(OpenShao PRIVATE -fuse-ld=lld -s)
+    target_link_options(OpenShao PRIVATE -fuse-ld=lld -s -municode)  # -municode: the entry point is wWinMain
 else()
     target_link_options(OpenShao PRIVATE -fuse-ld=lld -g "LINKER:/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/resources/app.manifest")
 endif()
