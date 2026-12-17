@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include "atomic_shared_ptr.h"
 #include <span>
 #include <string>
 #include <string_view>
@@ -32,8 +33,8 @@ struct Clip {
     std::vector<float> stereo;
     std::atomic<size_t> next_frame{0};
 };
-std::atomic<std::shared_ptr<Clip>> playing;
-std::atomic<std::shared_ptr<Clip>> campaign_voice;
+openshao::AtomicSharedPtr<Clip> playing;
+openshao::AtomicSharedPtr<Clip> campaign_voice;
 
 uint32_t Little32(std::span<const uint8_t> bytes, size_t offset) {
     return uint32_t(bytes[offset]) | uint32_t(bytes[offset + 1]) << 8 |
@@ -129,7 +130,7 @@ std::shared_ptr<Clip> LoadVoice(unsigned bank, unsigned index, float gain) {
     return clip;
 }
 
-void MixClip(std::atomic<std::shared_ptr<Clip>>& slot, float* pcm, uint32_t frames,
+void MixClip(openshao::AtomicSharedPtr<Clip>& slot, float* pcm, uint32_t frames,
              unsigned channels, bool preview) {
     auto clip = slot.load(std::memory_order_acquire);
     if (!clip || !pcm) return;

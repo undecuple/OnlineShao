@@ -21,6 +21,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include "atomic_shared_ptr.h"
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -58,7 +59,7 @@ namespace fs = std::filesystem;
 namespace openshao::launcher {
 namespace {
 Settings current;
-std::atomic<std::shared_ptr<const Settings>> published{std::make_shared<const Settings>()};
+openshao::AtomicSharedPtr<const Settings> published{std::make_shared<const Settings>()};
 std::atomic<float> audio_gain{1.f};
 std::string requested_language,requested_voice_language;
 std::mutex settings_mutex;
