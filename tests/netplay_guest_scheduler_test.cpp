@@ -62,7 +62,9 @@ struct Env {
             std::lock_guard lock(threads_lock);
             threads.push_back(std::move(t));
         }
-        while (!sched.IsPresent(id)) std::this_thread::sleep_for(std::chrono::microseconds(20));
+        // Present, or already gone: a short body can enter, run and exit between two checks (IsPresent is false again
+        // after Exit), and waiting for presence alone then never ends.
+        while (sched.Knows(id) && !sched.IsPresent(id)) std::this_thread::sleep_for(std::chrono::microseconds(20));
     }
     // Like Spawn, but the creator does not wait for the host thread, which enters up to 2 ms late: the scheduler must
     // hand the new thread its turn at the same switch whatever the host does.
