@@ -1,5 +1,7 @@
 #include "restart.h"
+#include "controller.h"
 #include "kernel/kernel.h"
+#include "netplay/versus_boot.h"
 #include <array>
 #include <bit>
 #include <cstring>
@@ -23,11 +25,14 @@ uint32_t CallGuest(X86Context& ctx,uint32_t fn,const uint32_t* args,size_t count
     ctx.esp=0xBAD;ctx.eax=0xBAD;return 0;
 }
 }
+static unsigned multiplayer_calls=0;
+static bool multiplayer=false;
+namespace openshao::controller {void SetMultiplayer(bool enabled){++multiplayer_calls;multiplayer=enabled;}}
 namespace mem {bool IsCommitted(uint32_t address){return address<memory.size();}}
 namespace logx {void Write(Level,const char*,...) {}}
 X86_FUNC(__imp__sub_00128DE0){++movies;kernel::Return(ctx,9,0);}
 X86_EXTERN_FUNC(sub_00128DE0);
-X86_FUNC(__imp__sub_00013391){route=kernel::R32(0x514738);kernel::W32(0x6C9308,1);kernel::W32(0x6C930C,route==1?0x598430:0x5982C8);kernel::Return(ctx,0,0);}
+X86_FUNC(__imp__sub_00013391){route=kernel::R32(0x514738);kernel::W32(0x6C9308,1);kernel::W32(0x6C930C,route==1||route==2?0x598430:0x5982C8);kernel::Return(ctx,0,0);}
 X86_EXTERN_FUNC(sub_00013391);
 int main() {
     using namespace openshao::restart;
@@ -91,5 +96,38 @@ int main() {
           "The loading screen after a language restart must use the saved brightness although the movies are skipped");
     check(ctx.eax==4 && ctx.esp==0x1004 && ctx.ebx==0x11223344,
           "Applying brightness to a skipped restart movie must keep the native end-of-playback result and stack");
+    BeginResume(false);
+    // An online session boots straight into the Versus roster, once.
+    BeginVersusBoot(false);
+    check(!VersusBoot(),"An offline start must not set the Versus boot");
+    const auto movies_before=movies;
+    movie("D:\\FRONT\\MOVIES\\MIDWAY.SFD");
+    check(movies==movies_before+1 && ctx.eax==9,"Without the Versus boot the startup movies play");
+    BeginVersusBoot(true);
+    check(VersusBoot(),"An online start must set the Versus boot");
+    movie("D:\\FRONT\\MOVIES\\MIDWAY.SFD");
+    check(movies==movies_before+1 && ctx.eax==4 && ctx.esp==0x1004,"The Versus boot must skip the logo movie");
+    movie("D:\\FRONT\\MOVIES\\OPENING.SFD");
+    check(movies==movies_before+1 && ctx.eax==4,"The Versus boot must skip the opening movie");
+    movie("D:\\FRONT\\MOVIES\\END006.SFD");
+    check(movies==movies_before+2,"The Versus boot must not suppress other movies");
+    kernel::W32(0x50FFE8,0x12345678);kernel::W32(0x50FFEC,5);kernel::W32(0x50FFF0,0x77);kernel::W32(0x50FFF4,6);
+    kernel::W32(0x514738,0);
+    const auto profiles_before=profiles,multiplayer_before=multiplayer_calls;
+    ctx.esp=0x1000;ctx.ebx=0x11223344;sub_00013391(ctx,memory.data());
+    check(route==2 && kernel::R32(0x6C930C)==0x598430,"The Versus boot must enter the front end on the Versus roster route");
+    check(kernel::R32(0x50FFEC)==0 && kernel::R32(0x50FFF4)==1,"The Versus boot must put players 1 and 2 on pad ports 0 and 1");
+    check(kernel::R32(0x50FFE8)==0x12345678 && kernel::R32(0x50FFF0)==0x77,"The Versus boot must not touch the RNG index word or the port flags");
+    check(kernel::R32(0x514738)==0,"The route word must be restored after the Versus boot");
+    check(!VersusBoot(),"The Versus boot must be cleared by the first front-end entry");
+    check(profiles==profiles_before+1,"The Versus boot must run the profile setup of the title");
+    check(multiplayer_calls==multiplayer_before+1 && multiplayer,"The Versus boot must set the multiplayer controller mode");
+    check(ctx.esp==0x1004 && ctx.eax==0 && ctx.ebx==0x11223344,"The Versus boot must preserve the front-end callback's stack and registers");
+    ctx.esp=0x1000;sub_00013391(ctx,memory.data());
+    check(route==0 && profiles==profiles_before+1 && multiplayer_calls==multiplayer_before+1,"Later front-end entries must take the original route");
+    BeginVersusBoot(true);
+    check(!VersusBoot(),"The Versus boot must be set only once");
+    movie("D:\\FRONT\\MOVIES\\MIDWAY.SFD");
+    check(movies==movies_before+3,"The startup movies must play again once the Versus boot is spent");
     return failed?1:0;
 }
