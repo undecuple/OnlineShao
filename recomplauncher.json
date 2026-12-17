@@ -1,0 +1,35 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "undecuple/OnlineShao",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your own Mortal Kombat: Shaolin Monks Xbox game folder, the one that holds default.xbe (USA or Europe).",
+      "role": "game",
+      "formats": [
+        { "type": "folder" },
+        { "type": "file", "extensions": ["iso", "xiso"] }
+      ],
+      "check": {
+        "file": "default.xbe",
+        "xdvdfs": "default.xbe"
+      }
+    }
+  ],
+  "start": {
+    "program": ["OpenShao.exe", "OpenShao"],
+    "args": ["--game={input:game}"]
+  },
+  "saves": ["{data}/saves"],
+  "folders": {
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{data}/settings.toml" }]
+    }
+  ]
+}
