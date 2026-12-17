@@ -49,8 +49,9 @@ struct Link {
     unsigned delay = 0;
     std::string peer_saves;           // the other side's save folder fingerprint
     std::vector<uint8_t> accept;      // the host's ACCEPT, sent again when a HELLO repeats
+    lockstep::Keys rules;             // the host's simulation-affecting settings (session_rules.h); the guest applies them
 };
-struct HostOffer { uint32_t session = 0, seed = 0; uint8_t delay = 2; std::string saves; };
+struct HostOffer { uint32_t session = 0, seed = 0; uint8_t delay = 2; std::string saves; lockstep::Keys rules; };
 // How a datagram of the handshake was read.
 enum class Reply { Ignored, Accepted, Rejected };
 // The host's answer to one datagram: Accepted fills `out` (but not socket or peer) and `reply` with the ACCEPT; Rejected

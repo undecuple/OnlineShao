@@ -15,7 +15,8 @@
 // All integers are little endian; every datagram starts with kMagic and a u8 Type.
 namespace openshao::netplay::lockstep {
 inline constexpr char kMagic[4] = {'O', 'S', 'N', '1'};
-inline constexpr uint32_t kProtocol = 1;
+// 2: the compatibility keys are the build, the system and the game files (no settings), and ACCEPT carries the host's rules.
+inline constexpr uint32_t kProtocol = 2;
 inline constexpr size_t kMaxFrames = 32;     // samples in one INPUT
 inline constexpr size_t kMaxKeys = 16;       // compatibility keys in one HELLO
 inline constexpr size_t kMaxText = 256;      // longest key, value or reason
@@ -33,6 +34,7 @@ struct Accept {
     uint32_t session = 0, seed = 0;
     uint8_t delay = 0;
     std::string saves;     // the host's save folder fingerprint
+    Keys rules;            // the host's simulation-affecting settings (session_rules.h): both players play with them
 };
 struct Reject { std::string reason; };
 struct Input {

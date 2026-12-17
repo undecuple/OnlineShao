@@ -157,6 +157,7 @@ Reply HostAnswer(const uint8_t* data, size_t size, const HostOffer& offer, const
     accept.seed = offer.seed;
     accept.delay = offer.delay;
     accept.saves = offer.saves;
+    accept.rules = offer.rules;
     out.accept = lockstep::EncodeAccept(accept);
     reply = out.accept;
     out.session = offer.session;
@@ -178,6 +179,7 @@ Reply GuestRead(const uint8_t* data, size_t size, Link& out, std::string& error)
     out.seed = packet.accept.seed;
     out.delay = packet.accept.delay;
     out.peer_saves = packet.accept.saves;
+    out.rules = packet.accept.rules;
     return Reply::Accepted;
 }
 

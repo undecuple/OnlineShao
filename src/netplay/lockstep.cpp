@@ -94,6 +94,14 @@ std::vector<uint8_t> EncodeAccept(const Accept& accept) {
     w.U32(accept.seed);
     w.U8(accept.delay);
     w.Str(accept.saves);
+    const size_t count = std::min(accept.rules.size(), kMaxKeys);
+    w.U8(uint8_t(count));
+    size_t written = 0;
+    for (const auto& [key, value] : accept.rules) {
+        if (written++ == count) break;
+        w.Str(key);
+        w.Str(value);
+    }
     return w.out;
 }
 std::vector<uint8_t> EncodeReject(const Reject& reject) {
@@ -146,6 +154,13 @@ bool Parse(const uint8_t* data, size_t size, uint32_t session, Packet& out) {
         a.seed = r.U32();
         a.delay = r.U8();
         a.saves = r.Str();
+        const unsigned count = r.U8();
+        if (count > kMaxKeys) return false;
+        for (unsigned i = 0; i < count && r.ok; ++i) {
+            auto key = r.Str();
+            auto value = r.Str();
+            if (r.ok) a.rules[std::move(key)] = std::move(value);
+        }
         if (a.delay < kMinDelay || a.delay > kMaxDelay) return false;
         break;
     }
@@ -189,23 +204,40 @@ uint64_t Digest(const Keys& keys) {
     for (const auto& [key, value] : keys) text += key + '=' + value + '\n';
     return Xxh64(text.data(), text.size());
 }
-std::string Differing(const Keys& mine, const Keys& theirs) {
+static std::set<std::string> DifferingSet(const Keys& mine, const Keys& theirs) {
     std::set<std::string> names;
     for (const auto& [key, value] : mine) {
         const auto it = theirs.find(key);
         if (it == theirs.end() || it->second != value) names.insert(key);
     }
     for (const auto& [key, value] : theirs) if (!mine.count(key)) names.insert(key);
+    return names;
+}
+std::string Differing(const Keys& mine, const Keys& theirs) {
     std::string joined;
-    for (const auto& name : names) joined += (joined.empty() ? "" : ", ") + name;
+    for (const auto& name : DifferingSet(mine, theirs)) joined += (joined.empty() ? "" : ", ") + name;
     return joined;
+}
+static std::string DescribeDifference(const std::string& key) {
+    if (key == "build_id") return "a different OnlineShao build";
+    if (key == "platform") return "Windows and Linux can't play each other yet";
+    if (key == "xbox_cache_fingerprint") return "different game files (your game dump differs)";
+    if (key == "guest_quantum") return "a different timing setup (the guest quantum)";
+    if (key == "mods_fingerprint") return "mods, which are off for online play";
+    return key;  // a key this build does not know: the name is all there is
 }
 std::string Compatibility(const Keys& mine, const Hello& theirs) {
     if (theirs.protocol != kProtocol)
-        return "protocol version " + std::to_string(theirs.protocol) + " does not match " + std::to_string(kProtocol);
+        return "a different OnlineShao build (protocol version " + std::to_string(theirs.protocol) + ", yours is " + std::to_string(kProtocol) + ")";
     if (theirs.digest == Digest(mine)) return {};
-    const auto names = Differing(mine, theirs.keys);
-    return names.empty() ? "the compatibility digest differs" : "the game differs in: " + names;
+    auto names = DifferingSet(mine, theirs.keys);
+    if (names.empty()) return "the compatibility digest differs";
+    // Known fields first, in a fixed order, then whatever else differs by its key name.
+    std::string reason;
+    for (const char* known : {"build_id", "platform", "xbox_cache_fingerprint", "guest_quantum", "mods_fingerprint"})
+        if (names.erase(known)) reason += (reason.empty() ? "" : "; ") + DescribeDifference(known);
+    for (const auto& name : names) reason += (reason.empty() ? "" : "; ") + DescribeDifference(name);
+    return reason;
 }
 std::string ModsRefusal(const Hello& theirs) {
     const auto found = theirs.keys.find("mods_fingerprint");
