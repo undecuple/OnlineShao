@@ -50,6 +50,28 @@ At the bottom of the Online page:
 
 The direct or relay choice itself is made when the game starts.
 
+### The status line in the game
+
+During an online game a small line sits in the bottom-right corner (the F9 FPS overlay is top left, so they do not overlap):
+
+> Online · P1 · direct · ping 42 ms · delay 2
+
+- **P1 / P2:** which player you are. The host is P1.
+- **direct / relay:** whether the game datagrams go straight to the other player or through the server's relay.
+- **ping:** the round trip to the other player, measured from the game's own input packets (not the server ping of the
+  Online page). It reads "ping --" until the first answer arrives.
+- **delay:** the input delay in frames the host chose.
+
+Two warnings can be added in orange:
+
+- **Waiting for the other player... N s:** the game has waited more than a quarter of a second for the other player's
+  input. N counts the seconds; after 10 s without any answer the game ends.
+- **desync at frame F:** the two games stopped agreeing at frame F. Play goes on, but the game is no longer the same on both
+  sides. See "If something goes wrong".
+
+The line only reads the connection and draws on top of the picture; it cannot change the game or the sync. To hide it, set
+`show_online_status = false` in `settings.toml`. It never appears outside an online game.
+
 ## What it does not do yet
 
 - **Early test.** Two copies on one PC, two PCs on one home network, and two PCs through the relay have stayed in sync in
