@@ -8,7 +8,7 @@ GitHub Actions only creates the draft and its notes. It never builds.
 The build needs the original `default.xbe`. It never goes to GitHub.
 Do not put it in a repository, an Actions secret, a cache, an artifact or a self-hosted runner.
 Keep it outside the repository. `tools/release_local.py` mounts it read-only into the build container.
-The packages hold only the executable, `readme.txt` and `licenses/`. The script checks this before any upload.
+The packages hold only the executable, `readme.txt`, `recomplauncher.json` and `licenses/`. The script checks this before any upload.
 `tools/check_no_game_files.py` runs in CI and fails when game files, disc images or packages are tracked.
 
 ## Versions
@@ -90,3 +90,22 @@ On a shared machine, take that machine's build lock or booking before a build, a
 `ONLINESHAO_XBE` can replace `--xbe` and `ONLINESHAO_GAME` can replace `--game`.
 `--platform linux` or `--platform windows` builds one package for a check.
 The Windows build reuses the Linux build's recompiler, so build Linux first.
+
+## RecompLauncher
+
+Players can install a release with RecompLauncher. `recomplauncher.json` at the top of the repository tells it how.
+`tools/package_release.py` puts the file at the top of the Windows zip and the Linux tar.gz, next to the executable.
+It asks for the game folder (or an `.iso`), checks that it holds `default.xbe` and starts `OpenShao.exe` (or `OpenShao` on Linux) with `--game=<path>`.
+It names the saves, the logs and `settings.toml` under the data folder.
+The file follows the schema at <https://recomplauncher.com/schema/recomplauncher.json>, and `tests/release_tooling_test.py` checks it.
+
+RecompLauncher starts the game with these variables:
+
+| Variable | What OpenShao does |
+| --- | --- |
+| `RECOMPLAUNCHER=1` | The updater and the launcher's update check are off: no check, no offer, no download. RecompLauncher brings the releases. |
+| `RECOMPLAUNCHER_DATA` | An absolute folder becomes the data folder (settings, cache, logs, mods) and its `saves` subfolder holds the saves. An empty or relative value changes nothing. |
+
+An explicit `--data-dir`, `--save-dir` or `--portable-saves` wins over `RECOMPLAUNCHER_DATA`.
+Without `RECOMPLAUNCHER=1` nothing changes, and `RECOMPLAUNCHER_DATA` alone does nothing.
+Every option that takes a value also works as `--option=value`, which is how the manifest passes the game.
