@@ -5,6 +5,18 @@ Fixes, improvements and restored cut content, with respect for the original game
 The game is not included. You need your own USA/Europe Xbox copy.
 
 
+ONLINE PLAY (EXPERIMENTAL)
+
+This build adds online play for two players: the Online page in the launcher.
+It is experimental and not ready for real matches yet:
+- With the normal renderer, the two games run very slowly and drift apart
+  within seconds. It works only in test modes so far.
+- Windows and Linux players cannot play each other.
+- Mods are turned off online.
+The launcher connects to the re-psn server play.undecuple.com:36100 by
+default. That server sees your network address and a random player name.
+Offline play is the same as OpenShao 0.6.0.
+
 REQUIREMENTS
 
 - Windows 10 1903 or later, or Linux with glibc 2.38 or later
