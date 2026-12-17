@@ -32,6 +32,8 @@ game and its development.
 
 ## Install
 
+You can install the release with [RecompLauncher](https://recomplauncher.com), or by downloading the zip as follows.
+
 1. Download the [latest release](https://github.com/OAleex/OpenShao/releases/latest) for your system.
 2. Extract it to a folder.
 3. Open **OpenShao**.
