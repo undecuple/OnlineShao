@@ -31,6 +31,7 @@
 #include "netplay/online.h"
 #include "netplay/rendezvous.h"
 #include "netplay/session_clock.h"
+#include "netplay/session_rules.h"
 #include "netplay/state_dump.h"
 #include "netplay/state_hash.h"
 #include "netplay/title_hooks.h"
@@ -38,6 +39,15 @@
 #include "netplay/versus_boot.h"
 #include "runtime_paths.h"
 #include "vblank_compat.h"
+
+// The build identity of the online compatibility key: the release version plus a digest of what the recompiled code is made of
+// (CMakeLists.txt: OPENSHAO_BUILD_ID). Neither depends on the executable file, so a Windows and a Linux build of one release agree.
+#ifndef OPENSHAO_RECOMP_VERSION
+#define OPENSHAO_RECOMP_VERSION "unknown"
+#endif
+#ifndef OPENSHAO_BUILD_ID
+#define OPENSHAO_BUILD_ID "unknown"
+#endif
 
 namespace openshao::netplay::session {
 namespace fs = std::filesystem;
@@ -92,6 +102,9 @@ std::atomic<lockstep::Lockstep*> g_net{nullptr};
 std::atomic<udp::Endpoint*> g_endpoint{nullptr};
 std::atomic<int64_t> g_wait_since_ms{0};
 std::atomic<uint32_t> g_desync_frame{0};
+// The digest of the host's rules, the first link of every state hash (GameplayHash); 0 outside an online session.
+std::atomic<uint64_t> g_rules_seed{0};
+RuleHooks g_rule_hooks;  // set once before Start
 int64_t SteadyMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -157,7 +170,8 @@ std::string FileFingerprint(const fs::path& file) {
     return fs::is_regular_file(file, ec) ? FileDigest(file) : "absent";
 }
 // The conditions a replay must reproduce exactly; "skip" fields are informational.
-// The values both players of an online session compare (the save folder aside). Mods never load online (docs/NETPLAY.md), so an
+// What a recording and a replay of it compare (the save folder aside). The online compatibility keys are a subset (OnlineKeys):
+// the executable and the whole settings file are only exact-replay conditions. Mods never load online (docs/NETPLAY.md), so an
 // online session reports lockstep::kNoMods instead of the folder's fingerprint, and whatever sits in the mods folder does not matter.
 std::map<std::string, std::string> SharedConditions(bool online) {
     return {
@@ -176,6 +190,29 @@ std::map<std::string, std::string> Conditions(const fs::path& save_directory, bo
 // match. Default values add no key, so today's recordings still replay and default peers still match.
 void AddQuantum(std::map<std::string, std::string>& conditions) {
     if (const std::string quantum = guest_run::QuantumCondition(); !quantum.empty()) conditions["guest_quantum"] = quantum;
+}
+#ifdef _WIN32
+constexpr const char* kPlatform = "windows";
+#else
+constexpr const char* kPlatform = "linux";
+#endif
+std::string BuildId() { return std::string(OPENSHAO_RECOMP_VERSION) + "+" + OPENSHAO_BUILD_ID; }
+// What the two players of an online session must share, from the conditions already measured (the xbox cache fingerprint walks the
+// whole game dump, so it is computed once): the build, the system, the game files, mods (none) and a non-default quantum. Settings
+// and the executable file are not here: personal settings may differ, the host's rules travel in ACCEPT, and the file differs
+// between platforms for one build. The protocol is checked by the HELLO itself and added by online::CompatKey.
+lockstep::Keys OnlineKeys(const std::map<std::string, std::string>& conditions) {
+    lockstep::Keys keys = {{"build_id", BuildId()}, {"platform", kPlatform}};
+    for (const char* name : {"xbox_cache_fingerprint", "mods_fingerprint", "guest_quantum"}) {
+        const auto found = conditions.find(name);
+        if (found != conditions.end()) keys[name] = found->second;
+    }
+    return keys;
+}
+std::string ListValues(const std::map<std::string, std::string>& values) {
+    std::string list;
+    for (const auto& [key, value] : values) list += (list.empty() ? "" : ", ") + key + "=" + value;
+    return list;
 }
 // Recording format 2 adds the session fixes a replay must run under; format 1 had none of them.
 // Format 3 adds the session clock: a format 2 recording ran with host clocks and will most likely diverge.
@@ -254,7 +291,7 @@ constexpr HashRegion kHashRegions[] = {
 };
 // Chains Xxh64 over every region page by page; an uncommitted page contributes a marker byte, never a read.
 uint64_t GameplayHash() {
-    uint64_t hash = 0;
+    uint64_t hash = g_rules_seed.load(std::memory_order_relaxed);
     for (const auto& region : kHashRegions) {
         for (uint32_t va = region.va, end = region.va + region.size; va < end;) {
             const uint32_t page = va & ~(kHashPage - 1), stop = std::min(end, page + kHashPage);
@@ -286,8 +323,9 @@ uint64_t Mix64(uint64_t x) {  // splitmix64 finaliser
 }
 // Runs the handshake and starts the network thread. Called without the session lock: the host waits up to 120 s.
 bool Connect(const Settings& settings, const std::map<std::string, std::string>& conditions, State& s, uint32_t& seed, std::string& error) {
-    lockstep::Keys keys = conditions;
-    keys.erase("saves_fingerprint");  // unlocks may differ in a first test: warned about, not refused
+    // Unlocks may differ in a first test: the save folder is warned about, not refused, so it is not a key.
+    const lockstep::Keys keys = OnlineKeys(conditions);
+    LOGR("netplay: compatibility fields: %s, protocol=%u", ListValues(keys).c_str(), unsigned(lockstep::kProtocol));
     const auto found = conditions.find("saves_fingerprint");
     const std::string saves = found == conditions.end() ? std::string() : found->second;
     const bool host = settings.online == Online::Host;
@@ -305,6 +343,7 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
         if (settings.auto_delay) delay = online::AutoDelay(s.rendezvous ? s.rendezvous->PeerRttEstimateMs() : -1);
         offer.delay = uint8_t(std::clamp(delay, lockstep::kMinDelay, lockstep::kMaxDelay));
         offer.saves = saves;
+        if (g_rule_hooks.collect) offer.rules = g_rule_hooks.collect();
     } else {
         hello.keys = keys;
         hello.digest = lockstep::Digest(keys);
@@ -326,6 +365,21 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
         if (!udp::GuestHandshake(settings.address, settings.port, hello, 30s, link, error)) return false;
     }
     if (link.peer_saves != saves) LOGW("netplay: the save folders differ between the two players; unlocks may differ, so the Versus rosters may differ and the session may drift");
+    // The host's rules apply to both players, in memory and for this session only, before frame 0 (the guest's settings.toml is
+    // never written with them). Both sides start the state hash chain from the digest of the rules, so a copy that did not apply
+    // them is a desync at the first comparison.
+    const lockstep::Keys& session_rules = host ? offer.rules : link.rules;
+    if (!host) {
+        std::string summary;
+        if (g_rule_hooks.apply && !g_rule_hooks.apply(session_rules, error, summary)) {
+            error = "cannot play with the host's game rules: " + error;
+            return false;
+        }
+        LOGR("netplay: determinism: applied the host's rules (* replaced this player's own value): %s", summary.c_str());
+    } else {
+        LOGR("netplay: determinism: host rules sent to the other player: %s", ListValues(session_rules).c_str());
+    }
+    if (!session_rules.empty()) g_rules_seed.store(lockstep::Digest(session_rules));
     seed = link.seed;
     s.net = std::make_unique<lockstep::Lockstep>(host ? 0 : 1, link.delay);
     s.endpoint = std::make_unique<udp::Endpoint>(*s.net, std::move(link.socket), link.peer, link.session);
@@ -417,10 +471,16 @@ void Configure(const Settings& settings) {
     g_online.store(s.mode == Mode::Online);
 }
 lockstep::Keys CompatibilityKeys() {
-    auto keys = SharedConditions(true);
-    AddQuantum(keys);
+    std::map<std::string, std::string> measured = {
+        {"xbox_cache_fingerprint", FolderFingerprint(paths::Cache() / "xbox")},
+        {"mods_fingerprint", std::string(lockstep::kNoMods)},
+    };
+    AddQuantum(measured);
+    const auto keys = OnlineKeys(measured);
+    LOGR("netplay: compatibility fields: %s, protocol=%u", ListValues(keys).c_str(), unsigned(lockstep::kProtocol));
     return keys;
 }
+void SetRuleHooks(const RuleHooks& hooks) { g_rule_hooks = hooks; }
 bool OnlineRequested() { return g_online.load(); }
 bool OnlineStatus(status::View& view) {
     if (!g_online.load(std::memory_order_relaxed) || !g_active.load(std::memory_order_relaxed)) return false;

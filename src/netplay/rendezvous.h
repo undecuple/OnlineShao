@@ -115,7 +115,7 @@ enum class MatchError {
     Room,          // the room is gone or full
     BadCode,       // no room has that code
     TooManyCodes,  // the server closed the connection: too many wrong codes
-    Incompatible,  // another version, settings or mods (ERROR 11)
+    Incompatible,  // another build, system or game files (ERROR 11)
     NoKeys,        // the server does not know compatibility keys, so players could not be told apart
     Timeout,       // nobody came
     Other,

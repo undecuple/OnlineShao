@@ -50,6 +50,7 @@
 #include "mods/version.h"
 #include "mouse.h"
 #include "netplay/online.h"
+#include "netplay/session_rules.h"
 #include "performance_overlay.h"
 #include "recomplauncher.h"
 #include "runtime_paths.h"
@@ -66,6 +67,18 @@ std::string requested_language,requested_voice_language;
 std::mutex settings_mutex;
 void Publish(){published.store(std::make_shared<const Settings>(current));audio_gain.store(current.master_volume/100.f);}
 std::atomic<bool> persist{true};
+// Online play (netplay/session_rules.h): the host's rules in force for this process, and this player's own values of the same keys.
+// The rules live in memory only: every write of settings.toml puts the player's own values back (ForDisk).
+std::optional<std::map<std::string, std::string>> session_rules, own_rules;
+Settings ForDisk(Settings s) {
+    std::string error, summary;
+    if (own_rules) netplay::rules::Apply(s, *own_rules, error, summary);
+    return s;
+}
+void EnforceSessionRules() {  // with settings_mutex held, or before the game threads run
+    std::string error, summary;
+    if (session_rules) netplay::rules::Apply(current, *session_rules, error, summary);
+}
 std::wstring Wide(const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())).wstring(); }
 std::string Narrow(const std::wstring& text) { auto bytes = fs::path(text).u8string(); return {bytes.begin(), bytes.end()}; }
 toml::table Disk() {
@@ -1726,6 +1739,7 @@ void Load(const void* raw) {
     controller::Load(raw); keyboard::Configure(current.keyboard); mouse::Configure(current.mouse); performance::SetVisible(current.show_fps);
     performance::OnToggle(&SaveShowFps);
     if (!options.language_pack.empty() && !options.resume_main_menu) current.language = "pt-BR";
+    if (session_rules) { own_rules = netplay::rules::Collect(current); EnforceSessionRules(); }
     Publish();
 }
 void Save(void* raw) {
@@ -1740,7 +1754,7 @@ void Save(void* raw) {
     table.insert_or_assign("show_fps", performance::Visible()); controller::Save(raw);
     table.insert_or_assign("screenshot_notifications", current.screenshot_notifications);
     table.insert_or_assign("show_online_status", current.show_online_status);
-    const auto extras = Merge({}, current);
+    const auto extras = Merge({}, ForDisk(current));
     table.insert_or_assign("enhancements", *extras["enhancements"].as_table());
     table.insert_or_assign("game", *extras["game"].as_table());
     table.insert_or_assign("mouse", *extras["mouse"].as_table());
@@ -1756,13 +1770,27 @@ unsigned Language() { return GameLanguage(Current().language); }
 float AudioGain() { return audio_gain.load(); }
 const Settings& Current() { thread_local std::shared_ptr<const Settings> snapshot; snapshot=published.load();return *snapshot; }
 Settings Saved(){try{return Read(Disk());}catch(...){return Current();}}
+std::map<std::string, std::string> RuleValues() {
+    std::lock_guard guard(settings_mutex);
+    return netplay::rules::Collect(current);
+}
+bool ApplySessionRules(const std::map<std::string, std::string>& host, std::string& error, std::string& summary) {
+    std::lock_guard guard(settings_mutex);
+    Settings next = current;
+    if (!netplay::rules::Apply(next, host, error, summary)) return false;
+    own_rules = netplay::rules::Collect(current);
+    session_rules = host;
+    current = next;
+    Publish();
+    return true;
+}
 bool LanguageAvailable(std::string_view language){return !NeedsLanguagePack(language);}
 bool ApplyInGame(const Settings& settings,bool save,std::string& error) {
     std::lock_guard guard(settings_mutex);
     if(!Validate(settings,error))return false;
     if(NeedsLanguagePack(settings.language) || NeedsLanguagePack(settings.voice_language)){error="Install and enable the language pack in the launcher's Mods page first.";return false;}
     if(save) {
-        try {if(!Write(paths::Config(),Merge(Disk(),settings),error))return false;}
+        try {if(!Write(paths::Config(),Merge(Disk(),ForDisk(settings)),error))return false;}
         catch(const std::exception& e){error=e.what();return false;}
         persist=true;
         requested_language=settings.language;requested_voice_language=settings.voice_language;
@@ -1772,6 +1800,7 @@ bool ApplyInGame(const Settings& settings,bool save,std::string& error) {
     // Resource archives and font atlases stay coherent until the next boot.
     current.language=previous.language;current.voice_language=previous.voice_language;
     current.renderer=previous.renderer;
+    EnforceSessionRules();  // an online match keeps the host's rules, whatever the in-game menu says
     Publish();
     auto& host=app::Get();
     host.display_mode=settings.display_mode=="fullscreen"?app::DisplayMode::Fullscreen:

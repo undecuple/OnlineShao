@@ -30,6 +30,7 @@
 #include "netplay/session.h"
 #include "netplay/state_dump.h"
 #include "difficulty.h"
+#include "launcher.h"
 #include "launcher_settings.h"
 #include <atomic>
 #include <cerrno>
@@ -351,6 +352,7 @@ bool OpenSaveDirectory(const std::wstring& name, std::filesystem::path& result, 
 #endif
             restart::SaveDirectory(result);
             difficulty::ConvertLegacyProgress();
+            netplay::session::SetRuleHooks({&launcher::RuleValues, &launcher::ApplySessionRules});  // the host rules of an online match
             if (netplay::session::Requested() && !netplay::session::Start(result, error)) {
                 // A replay under other conditions would measure the wrong thing; stop before boot.
                 LOGE("netplay: %s", error.c_str());

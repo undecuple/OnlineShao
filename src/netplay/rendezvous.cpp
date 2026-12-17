@@ -354,7 +354,7 @@ bool Rendezvous::EnterRoom(const Config& config, bool host, Failure& failure, st
         psnr_msg_free(&reply);
         if (!host && code == PSNR_E_NOT_FOUND) error = "room " + std::to_string(config.room) + " was not found";
         else if (!host && code == PSNR_E_ROOM_FULL) error = "room " + std::to_string(config.room) + " is full";
-        else if (code == PSNR_E_INCOMPATIBLE) error = "the room needs a different version or mods";
+        else if (code == PSNR_E_INCOMPATIBLE) error = "the other player has a different OnlineShao build, system (Windows/Linux) or game files";
         else error = std::string(host ? "cannot create a room" : "cannot join room " + std::to_string(config.room)) + " (error " + std::to_string(code) + ")";
         return false;
     }

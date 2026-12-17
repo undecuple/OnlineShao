@@ -68,6 +68,15 @@ if(WIN32 AND OPENSHAO_SHADOW_DIAGNOSTICS)
 endif()
 set(HOST_ADAPTED "${CMAKE_CURRENT_BINARY_DIR}/adapted")
 add_compile_definitions(OPENSHAO_RECOMP_VERSION="${OPENSHAO_VERSION}")
+# The build identity of the online compatibility key (src/netplay/session.cpp, build_id) is the version above plus this digest of what
+# the recompiled code is made of: the audited XBE and the recompiler configuration. It does not depend on the executable file or the
+# platform; line endings are normalized so Windows and Linux checkouts agree.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/config/game.toml" OPENSHAO_GAME_TOML)
+string(REPLACE "\r\n" "\n" OPENSHAO_GAME_TOML "${OPENSHAO_GAME_TOML}")
+string(SHA256 OPENSHAO_BUILD_DIGEST "${OPENSHAO_XBE_SHA256}\n${OPENSHAO_GAME_TOML}")
+string(SUBSTRING "${OPENSHAO_BUILD_DIGEST}" 0 16 OPENSHAO_BUILD_ID)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/config/game.toml")
+add_compile_definitions(OPENSHAO_BUILD_ID="${OPENSHAO_BUILD_ID}")
 add_library(openshao_support STATIC src/diagnostic_privacy.cpp src/support_report.cpp src/support_worker.cpp)
 target_include_directories(openshao_support PUBLIC src)
 target_link_libraries(openshao_support PUBLIC miniz tomlplusplus::tomlplusplus)

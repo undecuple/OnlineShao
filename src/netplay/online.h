@@ -42,7 +42,7 @@ struct RoomEntry {
 enum class JoinOutcome {
     Joined,        // in the room
     Gone,          // not found, full or closed: try the next room
-    Incompatible,  // another version, settings or mods: try the next room
+    Incompatible,  // another build, system or game files: try the next room
     Lost,          // the connection to the server is gone: stop
 };
 struct QuickPlayChoice {

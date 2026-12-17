@@ -6,6 +6,7 @@
 #include <vector>
 #include "core/input.h"
 #include "netplay/rendezvous.h"
+#include "netplay/session_rules.h"
 #include "netplay/status_text.h"
 
 // Recording, replay and state hashes: the deterministic base of online play.
@@ -52,9 +53,19 @@ struct Match {
 // Turns the session online with a finished match. Call before the game's files are mounted (mods stay off from here on) and
 // before Start; the CLI's own --netplay-* settings are replaced.
 void AdoptMatch(Match match);
-// The values both players compare in an online session, without the save folder (mods are "off" online). The compatibility key
-// the launcher sends to the server is made from these (online::CompatKey).
+// The values both players compare in an online session: build_id (version and build digest), platform (windows or linux), the
+// game files fingerprint (xbox_cache_fingerprint), mods_fingerprint ("off") and a non-default guest_quantum. No settings and no
+// executable hash: personal settings may differ and the host's rules travel in ACCEPT. The compatibility key the launcher sends
+// to the server is made from these (online::CompatKey). Logs the fields (digests and names, no paths).
 lockstep::Keys CompatibilityKeys();
+// The game's settings, reached through two hooks so that this code does not depend on the launcher (host.cpp registers them
+// before Start). `collect`: this player's simulation-affecting settings, the host rules it sends (session_rules.h). `apply`: the
+// guest takes the host's rules for the session, in memory only, and reports `error` or a `summary` of what was applied.
+struct RuleHooks {
+    rules::Values (*collect)() = nullptr;
+    bool (*apply)(const rules::Values& host, std::string& error, std::string& summary) = nullptr;
+};
+void SetRuleHooks(const RuleHooks& hooks);
 // The mode is Online (host or join, direct or through a server). Mods are not loaded then. Recording and replay are not online.
 bool OnlineRequested();
 // What the in-game status line shows (src/online_status.cpp): fills `view` and returns true while an online session runs, false
