@@ -87,8 +87,9 @@ The line only reads the connection and draws on top of the picture; it cannot ch
 - **No rollback.** When the other player's input is late, the game waits for it instead of guessing. On a poor connection this
   shows as short stops; a higher input delay helps.
 - **No spectators**, no more than two players, and no friends list. Use a room code to play with someone you know.
-- **Nothing online in the game itself.** The game shows no ping or connection status, and there is no shortcut into Versus:
-  you go through the intro and the menus as usual.
+- **A session opens on the Versus roster.** Both games skip the intro movies and the title and start on the Versus character
+  select, with player 1 (the host) on pad 1 and player 2 on pad 2. Back leaves the roster for the main menu. If your save
+  folders differ, the log warns that the Versus rosters may differ and the session may drift.
 - **Same build, same settings.** If you changed a setting, the other player must change it too, or the server will not match
   you. The message is "The other player has a different version, settings or mods."
 - **The relay is up to the server.** The default server has no relay right now, so two players whose networks block a direct

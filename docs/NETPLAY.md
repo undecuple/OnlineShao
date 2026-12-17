@@ -294,6 +294,24 @@ The handshake compares `mods_fingerprint` as the fixed value `off`, and the host
 with the reason "mods are turned off for online play, and the other player's game has mods loaded". That guards against an
 older or modified build.
 
+### The Versus boot
+
+An online session boots straight into the Versus roster. `session::Start` sets a one-shot (`restart::BeginVersusBoot`,
+`src/netplay/versus_boot.h`) before frame 0, once the handshake has succeeded; offline, recording and replay never set it. Both
+copies then take the same path from fixed values, with no clock, frame count or input involved:
+
+- The movie hook on `sub_00128DE0` ends `FRONT/MOVIES/MIDWAY.SFD` and `OPENING.SFD` at once with the retail "playback ended"
+  value 4 (the same skip as the language restart).
+- The first call of the front-end entry `sub_00013391` (`src/restart_boot.cpp`) takes the one-shot, writes the player-port table
+  (`0x50FFEC + n*8`, as `0x15A6D0` does) with player 1 on port 0 and player 2 on port 1, and runs the original with the route word
+  `0x514738` set to 2, the Versus roster. It leaves `0x50FFE8` alone: that is the RNG index word the session hashes. It then does
+  the profile, options and brightness setup the title would have done, restores the route word and sets the multiplayer
+  controller mode. Later entries run the original.
+- The handshake still only warns when the two save folders differ; the warning now says that the Versus rosters may differ and
+  the session may drift.
+
+`--resume-main-menu` (the language restart) is refused in a session, as before.
+
 ### The launcher's Online page
 
 The launcher has an **Online** page next to Play. The match is made there, before the game starts: lockstep needs both
