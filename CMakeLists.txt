@@ -694,7 +694,7 @@ add_executable(recomp_strip_orientation_test tests/recomp_strip_orientation_test
 target_include_directories(recomp_strip_orientation_test PRIVATE src)
 target_link_options(recomp_strip_orientation_test PRIVATE -fuse-ld=lld)
 add_test(NAME recomp_strip_orientation COMMAND recomp_strip_orientation_test)
-add_executable(recomp_strip_hooks_test tests/recomp_strip_hooks_test.cpp)
+add_executable(recomp_strip_hooks_test tests/recomp_strip_hooks_test.cpp src/netplay/session_clock.cpp)
 target_include_directories(recomp_strip_hooks_test PRIVATE src "${OPENSHAO_RECOMP_SDK}/runtime")
 target_link_options(recomp_strip_hooks_test PRIVATE -fuse-ld=lld)
 add_test(NAME recomp_strip_hooks COMMAND recomp_strip_hooks_test)

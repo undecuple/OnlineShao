@@ -3,6 +3,8 @@
 #include <cmath>
 #include <mutex>
 #include "async_load_guard.h"
+#include "netplay/session_clock.h"
+#include "netplay/session_gpu.h"
 
 namespace {
 // One render group per source identity; rebind on reconstruction, clear reused owners.
@@ -86,8 +88,15 @@ X86_FUNC(sub_0017AA40) {
         if (!openshao::async_load::CommittedSpan(output, bytes))
             openshao::async_load::Stop("invalid output buffer before EWDF decompression", load_record, bytes, output);
     }
+    // A netplay session never holds the loading loop for the shader precompile: each wait runs one more counted
+    // loading pass (sub_0017A6B0), and how many follow the compile speed, so two peers would count different passes.
+    // One pass whatever the speed; the cost is pipeline hitches right after a room loads when the cache is cold (the
+    // batch still compiles in the background and draws compile on demand). A session that starts while a wait is in
+    // progress leaves it at the next call through the path below.
+    const bool session = openshao::netplay::session_clock::ClockActive();
     if (pipeline_wait) {
-        if (load_record == waiting_record && parsing && openshao::pipelines::PipelineLoadPending()) {
+        if (load_record == waiting_record && parsing &&
+            openshao::netplay::session_gpu::LoadGateHolds(session, openshao::pipelines::PipelineLoadPending())) {
             // The parser already completed. Keep servicing the loading presentation.
             auto progress = ctx;
             sub_0017A6B0(progress, base);
@@ -120,7 +129,8 @@ X86_FUNC(sub_0017AA40) {
     if (parsing && kernel::R32(0x695304) == 4) {
         openshao::pipelines::PrepareCatalogPipelines(room);
         openshao::pipelines::SealPipelineLoad();
-        if (openshao::pipelines::PipelineLoadPending()) {
+        if (openshao::netplay::session_gpu::LoadGateHolds(openshao::netplay::session_clock::ClockActive(),
+                                                           openshao::pipelines::PipelineLoadPending())) {
             pipeline_wait = true;
             pipeline_gate.Parsed(load_record);
             waiting_record = load_record;
