@@ -99,7 +99,7 @@ add_test(NAME menu_text_catalog COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT
 openshao_linux_test(recomp_ed_nexus_sequence SOURCES tests/recomp_ed_nexus_sequence_test.cpp)
 openshao_linux_test(recomp_ed_nexus_hooks SOURCES tests/recomp_ed_nexus_hooks_test.cpp)
 openshao_linux_test(recomp_strip_orientation SOURCES tests/recomp_strip_orientation_test.cpp src/strip_orientation.cpp)
-openshao_linux_test(recomp_strip_hooks SOURCES tests/recomp_strip_hooks_test.cpp)
+openshao_linux_test(recomp_strip_hooks SOURCES tests/recomp_strip_hooks_test.cpp src/netplay/session_clock.cpp)
 openshao_linux_test(recomp_portal SOURCES tests/recomp_portal_test.cpp)
 openshao_linux_test(recomp_portal_hooks SOURCES tests/recomp_portal_hooks_test.cpp)
 openshao_linux_test(recomp_survival5_recovery SOURCES tests/recomp_survival5_recovery_test.cpp)
