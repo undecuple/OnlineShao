@@ -5,12 +5,15 @@ Fixes, improvements and restored cut content, with respect for the original game
 The game is not included. You need your own USA/Europe Xbox copy.
 
 
-ONLINE PLAY (EXPERIMENTAL)
+ONLINE PLAY (EARLY TEST)
 
 This build adds online play for two players: the Online page in the launcher.
-It is experimental and not ready for real matches yet:
-- With the normal renderer, the two games run very slowly and drift apart
-  within seconds. It works only in test modes so far.
+It is an early test:
+- Two copies stayed in sync in tests with the normal renderer, on Linux
+  (Vulkan) and on Windows (Direct3D 12). Play between players far apart has
+  not been tested much yet.
+- Online, the screen brightness does not adapt to the scene, and a room may
+  stutter briefly the first time it loads.
 - Windows and Linux players cannot play each other.
 - Mods are turned off online.
 The launcher connects to the re-psn server play.undecuple.com:36100 by
@@ -162,7 +165,7 @@ OpenShao accepts AI assistance. Contributors must understand, review and test th
 AI policy: https://github.com/OAleex/OpenShao#ai-usage
 
 OnlineShao is a fork of OpenShao by OAleex and contributors (https://github.com/OAleex/OpenShao).
-Source of this build: https://github.com/undecuple/OnlineShao/tree/v0.6.0-online.1
+Source of this build: https://github.com/undecuple/OnlineShao/tree/v0.6.0-online.2
 The online code includes the re-psn C client (MIT, licenses/re-psn-client-MIT.txt).
 
 Code license: GPL-2.0-or-later. See licenses/LICENSE.txt and the other notices in licenses/.

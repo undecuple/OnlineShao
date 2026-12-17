@@ -54,6 +54,9 @@ The direct or relay choice itself is made when the game starts.
 
 - **Early test.** Two copies on one PC, two PCs on one home network, and two PCs through the relay have stayed in sync in
   tests. Play between players far apart has not been tested much. Quick play has not yet been tested with other players.
+- **Brightness and first loads.** Online, the screen brightness does not adapt to the scene (the game's auto-exposure
+  needs the rendered picture, whose timing differs between PCs), and a room may stutter briefly the first time it loads
+  while its shaders compile.
 - **Versus only.** The campaign and the other modes are not tested online.
 - **No mods online.** Mods are turned off for online play, for that session only. They are not removed, and they are back
   the next time you play offline. The Online page says so when you have mods installed.

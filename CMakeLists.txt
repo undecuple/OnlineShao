@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(OpenShao VERSION 0.6.0 LANGUAGES C CXX)
 # OnlineShao releases add "-online.N" to the upstream version, so they never share a number with upstream releases.
-set(OPENSHAO_VERSION "${PROJECT_VERSION}-online.1")
+set(OPENSHAO_VERSION "${PROJECT_VERSION}-online.2")
 if(WIN32)
     enable_language(RC)
 endif()
