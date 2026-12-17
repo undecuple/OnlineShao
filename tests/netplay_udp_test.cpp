@@ -120,13 +120,14 @@ uint16_t FreePort() {
 }
 
 void Handshake() {
-    const lockstep::Keys keys = {{"executable_sha256", "exe"}, {"settings_sha256", "cfg"}};
+    const lockstep::Keys keys = {{"build_id", "0.6.0-online.3+abc"}, {"platform", "linux"}};
     lockstep::Hello hello;
     hello.keys = keys;
     hello.digest = lockstep::Digest(keys);
     hello.saves = "guest-saves";
     udp::HostOffer offer;
     offer.session = 0xABCDEF01; offer.seed = 777; offer.delay = 4; offer.saves = "host-saves";
+    offer.rules = {{"enhancements.camera_speed", "150"}, {"game.versus_rounds", "1"}};
 
     {  // a matching guest
         const uint16_t port = FreePort();
@@ -140,13 +141,14 @@ void Handshake() {
         if (!host_ok || !guest_ok) std::printf("%s / %s\n", host_error.c_str(), guest_error.c_str());
         else {
             Check(guest.session == offer.session && guest.seed == 777 && guest.delay == 4 && guest.peer_saves == "host-saves", "the guest takes the host's values");
+            Check(guest.rules == offer.rules && host.rules.empty(), "the guest receives the host's rules in the ACCEPT");
             Check(host.session == offer.session && host.peer_saves == "guest-saves" && !host.accept.empty(), "the host learns the guest's save fingerprint");
         }
     }
-    {  // a guest whose settings differ
+    {  // a guest on the other system
         const uint16_t port = FreePort();
         auto other = hello;
-        other.keys["settings_sha256"] = "different";
+        other.keys["platform"] = "windows";
         other.digest = lockstep::Digest(other.keys);
         udp::Link host, guest;
         std::string host_error, guest_error;
@@ -155,8 +157,9 @@ void Handshake() {
         const bool guest_ok = udp::GuestHandshake("127.0.0.1", port, other, 10s, guest, guest_error);
         host_thread.join();
         Check(!host_ok && !guest_ok, "a different game is refused on both sides");
-        Check(guest_error.find("settings_sha256") != std::string::npos && guest_error.find("executable_sha256") == std::string::npos, "the guest is told which key differs");
-        Check(host_error.find("settings_sha256") != std::string::npos, "the host is told which key differs");
+        Check(guest_error.find("Windows and Linux can't play each other yet") != std::string::npos &&
+              guest_error.find("build") == std::string::npos, "the guest is told which field differs, in words");
+        Check(host_error.find("Windows and Linux can't play each other yet") != std::string::npos, "the host is told which field differs");
     }
     {  // nobody answers
         udp::Socket silent;

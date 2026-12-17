@@ -111,6 +111,37 @@ int main(int argc, char** argv) {
     sub_000F490E(ctx, kernel::g_base);
     Check(kernel::G<uint16_t>(out) == 2024 && kernel::G<uint16_t>(out + 14) == 15, "the clock is the game's outside a session");
 
+    // The online compatibility keys are the build, the system and the game files: no settings, no executable hash.
+    {
+        const auto write = [](const char* text) { std::ofstream out(root / "settings.toml", std::ios::trunc); out << text; };
+        const auto keys = session::CompatibilityKeys();
+        std::set<std::string> names;
+        for (const auto& entry : keys) names.insert(entry.first);
+        Check(names == std::set<std::string>{"build_id", "mods_fingerprint", "platform", "xbox_cache_fingerprint"},
+              "the online keys are build_id, platform, the game files and mods");
+#ifdef _WIN32
+        Check(keys.at("platform") == "windows", "the platform field of a Windows build is windows");
+#else
+        Check(keys.at("platform") == "linux", "the platform field of a Linux build is linux");
+#endif
+        Check(!keys.at("build_id").empty() && keys.at("mods_fingerprint") == "off", "the build identity is set and mods are off");
+        write("language = \"fr\"\nshow_fps = true\nfullscreen = true\n[launcher]\ncheck_updates = false\ndiscord_presence = false\n"
+              "[keyboard.bindings]\nattack = [1, 2]\n[mouse]\nsensitivity = 250\n");
+        Check(session::CompatibilityKeys() == keys, "keys are equal with different personal settings");
+        write("[enhancements]\ncamera_speed = 150\nrestore_dialogue = false\n[game]\nversus_rounds = 1\n");
+        Check(session::CompatibilityKeys() == keys, "keys are equal with different simulation settings: the host's travel in ACCEPT");
+        fs::remove(root / "settings.toml", ec);
+        fs::create_directories(root / "cache" / "xbox");
+        {
+            std::ofstream dump(root / "cache" / "xbox" / "dump.bin", std::ios::binary);
+            dump << "game files";
+        }
+        const auto with_files = session::CompatibilityKeys();
+        Check(with_files != keys && with_files.at("xbox_cache_fingerprint") != keys.at("xbox_cache_fingerprint"),
+              "different game files are a different key");
+        fs::remove_all(root / "cache", ec);
+    }
+
     {
         std::ofstream script(root / "script.txt");
         script << "0-9 0 start\n5 end\n";

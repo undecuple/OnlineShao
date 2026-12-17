@@ -51,7 +51,12 @@ void RoundTrips() {
     Accept accept;
     accept.session = kSession; accept.seed = 0xDEADBEEF; accept.delay = 5; accept.saves = "host-saves";
     Check(Parses(EncodeAccept(accept), p, 0) && p.type == Type::Accept && p.accept.session == kSession &&
-          p.accept.seed == 0xDEADBEEF && p.accept.delay == 5 && p.accept.saves == "host-saves", "ACCEPT round trip");
+          p.accept.seed == 0xDEADBEEF && p.accept.delay == 5 && p.accept.saves == "host-saves" && p.accept.rules.empty(), "ACCEPT round trip");
+    accept.rules = {{"enhancements.camera_speed", "150"}, {"game.versus_rounds", "1"}};
+    Check(Parses(EncodeAccept(accept), p, 0) && p.type == Type::Accept && p.accept.rules == accept.rules && p.accept.saves == "host-saves",
+          "ACCEPT carries the host's rules");
+    for (size_t i = 0; i <= kMaxKeys; ++i) accept.rules["k" + std::to_string(100 + i)] = "1";
+    Check(Parses(EncodeAccept(accept), p, 0) && p.accept.rules.size() == kMaxKeys, "ACCEPT carries at most kMaxKeys rules");
 
     Reject reject;
     reject.reason = "the game differs in: settings_sha256";
@@ -247,30 +252,53 @@ void DelaySchedule() {
 }
 
 void Compatibility_() {
-    Keys host = {{"executable_sha256", "exe"}, {"settings_sha256", "cfg"}, {"mods_fingerprint", "mods"}, {"xbox_cache_fingerprint", "cache"}};
+    Keys host = {{"build_id", "0.6.0-online.3+abc"}, {"platform", "linux"}, {"mods_fingerprint", "off"}, {"xbox_cache_fingerprint", "cache"}};
     Hello guest;
     guest.keys = host;
     guest.digest = Digest(guest.keys);
     guest.saves = "other saves";
     Check(Compatibility(host, guest).empty(), "equal keys are compatible, whatever the saves are");
-    guest.keys["settings_sha256"] = "other";
-    guest.keys["mods_fingerprint"] = "absent";
+    // One field at a time: the reason says it in plain words and names nothing else.
+    const struct { const char* key; const char* value; const char* words; } fields[] = {
+        {"build_id", "0.6.0-online.2+abc", "a different OnlineShao build"},
+        {"platform", "windows", "Windows and Linux can't play each other yet"},
+        {"xbox_cache_fingerprint", "other cache", "different game files (your game dump differs)"},
+        {"guest_quantum", "T4", "guest quantum"},
+    };
+    for (const auto& field : fields) {
+        Hello other = guest;
+        other.keys[field.key] = field.value;
+        other.digest = Digest(other.keys);
+        const auto why = Compatibility(host, other);
+        Check(why.find(field.words) != std::string::npos, (std::string("the reason for ") + field.key + " is in plain words").c_str());
+        size_t others = 0;
+        for (const auto& f : fields) others += f.key != std::string(field.key) && why.find(f.words) != std::string::npos;
+        Check(others == 0 && why.find(field.key) == std::string::npos, (std::string("the reason for ") + field.key + " names no other field").c_str());
+    }
+    guest.keys["platform"] = "windows";
+    guest.keys["xbox_cache_fingerprint"] = "other cache";
     guest.digest = Digest(guest.keys);
     Packet p;
     Check(Parses(EncodeHello(guest), p, 0), "the mismatching HELLO still encodes");
     const auto reason = Compatibility(host, p.hello);
-    Check(!reason.empty() && reason.find("settings_sha256") != std::string::npos &&
-          reason.find("mods_fingerprint") != std::string::npos && reason.find("executable_sha256") == std::string::npos &&
-          reason.find("xbox_cache_fingerprint") == std::string::npos, "the reason names exactly the differing keys");
-    Check(Differing(host, guest.keys) == "mods_fingerprint, settings_sha256", "differing keys are sorted");
-    guest.keys.erase("executable_sha256");
-    Check(Differing(host, guest.keys).find("executable_sha256") != std::string::npos, "a missing key counts as differing");
+    Check(reason == "Windows and Linux can't play each other yet; different game files (your game dump differs)",
+          "two differing fields are both named, system first");
+    Check(reason.find("settings") == std::string::npos && reason.find("mods") == std::string::npos, "the reason does not blame settings or mods");
+    Check(Differing(host, guest.keys) == "platform, xbox_cache_fingerprint", "differing keys are sorted");
+    guest.keys.erase("build_id");
+    Check(Differing(host, guest.keys).find("build_id") != std::string::npos, "a missing key counts as differing");
+    Hello extra = p.hello;
+    extra.keys = host;
+    extra.keys["something_new"] = "1";
+    extra.digest = Digest(extra.keys);
+    Check(Compatibility(host, extra) == "something_new", "a key this build does not know is named as it is");
     Check(Digest(host) != Digest(guest.keys) && Digest(host) == Digest(Keys(host)), "the digest follows the values");
     Hello old = guest;
     old.protocol = kProtocol + 1;
-    Check(Compatibility(host, old).find("protocol") != std::string::npos, "a protocol mismatch is named");
+    Check(Compatibility(host, old).find("different OnlineShao build") != std::string::npos, "a protocol mismatch is a different build");
+    Check(kProtocol == 2, "the protocol with host rules and the new key fields is 2");
     Reject reject{Compatibility(host, p.hello)};
-    Check(Parses(EncodeReject(reject), p, 0) && p.reject.reason.find("settings_sha256") != std::string::npos, "the REJECT carries the names");
+    Check(Parses(EncodeReject(reject), p, 0) && p.reject.reason.find("Windows and Linux") != std::string::npos, "the REJECT carries the words");
 }
 
 void Hashes() {

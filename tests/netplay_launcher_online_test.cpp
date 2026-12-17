@@ -1,10 +1,12 @@
 #include <cstdint>
 #include <cstdio>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 #include "netplay/lockstep.h"
 #include "netplay/online.h"
+#include "netplay/session_rules.h"
 
 // The pure rules behind the launcher's Online page: room codes, the automatic delay, the compatibility key, the Quick play
 // decision and the refusal of a peer with mods. No server, no UI.
@@ -50,7 +52,7 @@ static void Delay() {
 }
 
 static lockstep::Keys Base() {
-    return {{"executable_sha256", "exe"}, {"settings_sha256", "cfg"}, {"xbox_cache_fingerprint", "cache"},
+    return {{"build_id", "0.6.0-online.3+0123456789abcdef"}, {"platform", "linux"}, {"xbox_cache_fingerprint", "cache"},
             {"mods_fingerprint", lockstep::kNoMods}};
 }
 
@@ -75,8 +77,14 @@ static void CompatKey() {
     added["guest_quantum"] = "7";
     Check(online::CompatKey(added) != key, "the key changes when a value is added");
     auto removed = Base();
-    removed.erase("settings_sha256");
+    removed.erase("platform");
     Check(online::CompatKey(removed) != key, "the key changes when a value is removed");
+    // The key is made of the build, the system and the game files, so the system is a plain field of it.
+    auto windows = Base();
+    windows["platform"] = "windows";
+    Check(online::CompatKey(windows) != key, "a Windows and a Linux build do not share a key");
+    // Settings and the executable file are not in it: a key made from the same fields is the same whatever else a player has.
+    Check(Base().count("settings_sha256") == 0 && Base().count("executable_sha256") == 0, "the key fields hold no settings and no executable hash");
     // The protocol version is part of it: the key is not simply the digest of the compared values.
     char plain[32];
     std::snprintf(plain, sizeof(plain), "osh-%016llx", static_cast<unsigned long long>(lockstep::Digest(Base())));
@@ -141,10 +149,85 @@ static void QuickPlay() {
     Check(choice.joined && choice.room == (1ull << 52) + 5, "room IDs keep all their bits");
 }
 
+// The members of launcher::Settings that the host rules and the personal values touch, under the same names.
+struct Player {
+    std::string language = "en";
+    bool show_fps = false, vsync = true;
+    int master_volume = 100, width = 0;
+    bool scorpion_unfiltered = false, restore_dialogue = true, cinematic_bars = false, hold_camera_angle = false;
+    bool smooth_camera_framing = false, original_override = false, camera_reverse = false;
+    int camera_speed = 100, versus_rounds = 3, versus_time = 120, audio_output = 1;
+};
+
+static void Rules() {
+    // The table: every simulation key has a reason and a member, and the keys of Collect are exactly the simulation keys.
+    std::set<std::string> simulation, all;
+    for (const auto& entry : rules::kClassification) {
+        Check(entry.reason && entry.reason[0], (std::string("a reason is given for ") + entry.key).c_str());
+        Check(all.insert(entry.key).second, (std::string("listed once: ") + entry.key).c_str());
+        if (entry.simulation) simulation.insert(entry.key);
+    }
+    std::set<std::string> collected;
+    for (const auto& entry : rules::Collect(Player{})) collected.insert(entry.first);
+    Check(collected == simulation, "Collect returns exactly the simulation-affecting keys of the table");
+    for (const char* personal : {"language", "voice_language", "display_mode", "fps_cap", "master_volume", "controller.bindings",
+                                 "keyboard.bindings", "mouse.*", "launcher.language", "launcher.check_updates", "launcher.discord_presence"})
+        Check(all.count(personal) && !simulation.count(personal), (std::string(personal) + " is personal").c_str());
+
+    // Two players who differ in personal settings only share the same rules.
+    Player a, b;
+    b.language = "de"; b.show_fps = true; b.vsync = false; b.master_volume = 10; b.width = 1920;
+    Check(rules::Collect(a) == rules::Collect(b), "personal settings are not part of the rules");
+
+    // The guest takes the host's rules for the session and keeps its own personal values.
+    Player host;
+    host.camera_speed = 150; host.restore_dialogue = false; host.hold_camera_angle = true; host.versus_rounds = 1; host.versus_time = 180;
+    host.original_override = true; host.audio_output = 2;
+    host.language = "fr"; host.master_volume = 5;
+    Player guest = b;
+    std::string error, summary;
+    Check(rules::Apply(guest, rules::Collect(host), error, summary) && error.empty(), "the guest applies the host's rules");
+    Check(guest.camera_speed == 150 && !guest.restore_dialogue && guest.hold_camera_angle && guest.versus_rounds == 1 &&
+          guest.versus_time == 180 && guest.original_override && guest.audio_output == 2, "the guest has the host's simulation settings");
+    Check(guest.language == "de" && guest.show_fps && !guest.vsync && guest.master_volume == 10 && guest.width == 1920,
+          "the guest keeps its own personal settings");
+    Check(rules::Collect(guest) == rules::Collect(host), "both sides now have the same rules");
+    Check(summary.find("enhancements.camera_speed=150*") != std::string::npos && summary.find("game.versus_rounds=1*") != std::string::npos &&
+          summary.find("enhancements.cinematic_bars=0,") != std::string::npos, "the summary lists the rules and marks the replaced ones");
+    // The digest the hash chain starts from follows the rules, not the personal settings.
+    Check(lockstep::Digest(rules::Collect(host)) == lockstep::Digest(rules::Collect(guest)) &&
+          lockstep::Digest(rules::Collect(host)) != lockstep::Digest(rules::Collect(a)), "the rules digest agrees after applying and differs from another set");
+
+    // A broken set changes nothing.
+    Player kept = b;
+    auto bad = rules::Collect(host);
+    bad["enhancements.camera_speed"] = "900";
+    Check(!rules::Apply(kept, bad, error, summary) && !error.empty() && summary.empty() && rules::Collect(kept) == rules::Collect(b),
+          "a value out of range is refused and nothing is applied");
+    bad = rules::Collect(host);
+    bad["game.versus_rounds"] = "three";
+    Check(!rules::Apply(kept, bad, error, summary) && error.find("game.versus_rounds") != std::string::npos, "a value that is not a number is refused");
+    bad = rules::Collect(host);
+    bad.erase("game.camera_reverse");
+    Check(!rules::Apply(kept, bad, error, summary) && error.find("game.camera_reverse") != std::string::npos, "a missing rule is refused");
+    bad = rules::Collect(host);
+    bad["something.new"] = "1";
+    Check(!rules::Apply(kept, bad, error, summary), "a rule this version does not know is refused");
+    Check(rules::Collect(kept) == rules::Collect(b), "a refused set left the settings alone");
+    // The rules ride in ACCEPT and arrive as sent.
+    lockstep::Accept accept;
+    accept.session = 5; accept.delay = 2; accept.rules = rules::Collect(host);
+    lockstep::Packet packet;
+    const auto bytes = lockstep::EncodeAccept(accept);
+    Check(lockstep::Parse(bytes.data(), bytes.size(), 0, packet) && packet.accept.rules == rules::Collect(host),
+          "all the rules fit in one ACCEPT and arrive unchanged");
+}
+
 int main() {
     Codes();
     Delay();
     CompatKey();
+    Rules();
     Mods();
     QuickPlay();
     if (failures) { std::printf("%u check(s) failed\n", failures); return 1; }
