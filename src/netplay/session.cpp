@@ -35,6 +35,7 @@
 #include "netplay/state_hash.h"
 #include "netplay/title_hooks.h"
 #include "netplay/udp.h"
+#include "netplay/versus_boot.h"
 #include "runtime_paths.h"
 #include "vblank_compat.h"
 
@@ -324,7 +325,7 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
         LOGR("netplay: joining %s:%u, retrying for up to 30 s", settings.address.c_str(), unsigned(settings.port));
         if (!udp::GuestHandshake(settings.address, settings.port, hello, 30s, link, error)) return false;
     }
-    if (link.peer_saves != saves) LOGW("netplay: the save folders differ between the two players; unlocks may differ");
+    if (link.peer_saves != saves) LOGW("netplay: the save folders differ between the two players; unlocks may differ, so the Versus rosters may differ and the session may drift");
     seed = link.seed;
     s.net = std::make_unique<lockstep::Lockstep>(host ? 0 : 1, link.delay);
     s.endpoint = std::make_unique<udp::Endpoint>(*s.net, std::move(link.socket), link.peer, link.session);
@@ -525,6 +526,7 @@ bool Start(const fs::path& save_directory, std::string& error) {
     if (s.mode == Mode::Online) {
         s.hash_every = settings.hash_every ? settings.hash_every : kDefaultHashEvery;
         s.seed = online_seed;
+        openshao::restart::BeginVersusBoot(true);  // both copies open on the Versus roster, before frame 0
         if (!settings.input_script.empty()) {
             std::ifstream in(settings.input_script);
             if (!in) { error = "cannot read the input script"; return false; }
