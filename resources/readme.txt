@@ -16,6 +16,10 @@ It is an early test:
   stutter briefly the first time it loads.
 - Windows and Linux players cannot play each other.
 - Mods are turned off online.
+- Your own settings (language, controls, volume, display) do not need to
+  match. The host's gameplay options apply for the match.
+- A match opens on the Versus character select. A full match started from
+  there has not been tested yet.
 The launcher connects to the re-psn server play.undecuple.com:36100 by
 default. That server sees your network address and a random player name.
 Offline play is the same as OpenShao 0.6.0.
@@ -165,7 +169,7 @@ OpenShao accepts AI assistance. Contributors must understand, review and test th
 AI policy: https://github.com/OAleex/OpenShao#ai-usage
 
 OnlineShao is a fork of OpenShao by OAleex and contributors (https://github.com/OAleex/OpenShao).
-Source of this build: https://github.com/undecuple/OnlineShao/tree/v0.6.0-online.2
+Source of this build: https://github.com/undecuple/OnlineShao/tree/v0.6.0-online.3
 The online code includes the re-psn C client (MIT, licenses/re-psn-client-MIT.txt).
 
 Code license: GPL-2.0-or-later. See licenses/LICENSE.txt and the other notices in licenses/.
