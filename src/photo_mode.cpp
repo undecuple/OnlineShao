@@ -7,6 +7,7 @@
 #include "launcher.h"
 #include "menu_renderer.h"
 #include "menu_text.h"
+#include "online_status.h"
 #include "performance_overlay.h"
 #include "recomp_input.h"
 #include "survival_session.h"
@@ -619,6 +620,7 @@ const char* PreviewShader() { return PreviewHlsl; }
 
 void Ui(double fps) {
     performance::Draw(fps);
+    online_status::Draw();
     Saved shown;
     {
         std::lock_guard guard(mutex);

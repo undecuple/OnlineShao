@@ -19,7 +19,7 @@ set(OPENSHAO_SHARED_SOURCES
     src/survival_mode.cpp src/fighter_selection.cpp src/survival_session.cpp src/survival_levels.cpp src/survival_unlock.cpp src/campaign_moves_database.cpp src/campaign_moves.cpp
     src/campaign_finishers.cpp src/fighter_proportions.cpp
     src/netplay/recording.cpp src/netplay/state_hash.cpp src/netplay/state_dump.cpp src/netplay/session.cpp src/netplay/title_hooks.cpp src/netplay/input_script.cpp src/netplay/lockstep.cpp src/netplay/udp.cpp src/netplay/session_clock.cpp src/netplay/session_gpu.cpp src/netplay/server_turnstile.cpp src/netplay/guest_scheduler.cpp src/netplay/guest_run.cpp src/netplay/rendezvous.cpp src/netplay/online.cpp src/netplay/status_text.cpp src/netplay/psnr/psnr.c
-    src/language_pack.cpp src/language_archive.cpp src/language_credits.cpp src/virtual_file.cpp src/mods/runtime.cpp)
+    src/online_status.cpp src/language_pack.cpp src/language_archive.cpp src/language_credits.cpp src/virtual_file.cpp src/mods/runtime.cpp)
 
 # Vulkan: pinned headers and glslang HLSL; the loader is opened through SDL at run time.
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Vulkan.cmake")
