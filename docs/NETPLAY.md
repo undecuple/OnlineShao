@@ -123,6 +123,20 @@ time read is not such a point. When every thread is blocked, an idle switch hand
   is left alone, and its gaps, caption and voice ages and queue waits count frames (1/60 s, `SessionSeconds`). The campaign pause lock
   counts its 500 ms lease in frames. The audio load wait (`0x123920`) waits for the sound header to finish loading, with a limit of 8000
   polls only as a guard against a read that never completes.
+- **GPU results.** The hash covers surfaces, so a result the GPU delivers at a host-timed moment desyncs two copies with a real renderer
+  (Vulkan or Direct3D 12); the null renderer has none. A wrapper around the renderer (`src/netplay/session_gpu.cpp`, installed into
+  `d3d8.cpp` by `prepare_recomp_runtime.py`) gives the title the null renderer's answers while a session runs:
+  - Blocking read-backs and NOOVERWRITE locks (the auto-exposure histogram, `sub_00118880`) do not write GPU pixels into guest memory. A
+    NOOVERWRITE lock would otherwise get the newest copy the GPU has finished, which depends on its speed, and a read-back matches only on
+    the same GPU, driver and scale.
+  - `CopyRects` finishes before it returns, so its write to guest memory happens at a fixed point in guest order.
+  - `IsBusy` and `IsFencePending` wait for the GPU and then answer "not busy".
+  - Occlusion reports stay pending.
+  - Costs: the exposure does not follow the scene, and a CPU effect that reads a rendered surface sees stale memory.
+  - `OPENSHAO_NETPLAY_GPU_READBACK=1` keeps the blocking read-backs (a NOOVERWRITE lock then becomes one). Use it only when both peers have
+    the same GPU, driver and settings, and set it on both.
+  - Outside a session every call goes to the renderer unchanged. On Windows `OPENSHAO_RENDERER=null` selects the null renderer (no picture)
+    for tests without a GPU in the way.
 - **Hashed state.** The online desync hash includes the R250 table and its index words, the pause manager byte `0x5892AC` and the cached
   `0x6C03D4`. `--rng-log` records changes of the pause bytes (see [Options](#options)).
 
@@ -146,8 +160,8 @@ likely CRI ADX) are paced by a turnstile (`server_turnstile.h`, hooks in `title_
 
 ### Still open
 
-- The loading-pass count follows the host shader precompile thread: the `sub_0017AA40` override (`strip_orientation_hooks.inl`) repeats
-  while `PipelineLoadPending()`, so the number of passes depends on host timing.
+- In a session the loading loop (the `sub_0017AA40` override, `strip_orientation_hooks.inl`) does not wait for the shader precompile, so the
+  loading pass count no longer follows host timing; pipelines can hitch right after a room loads when the cache is cold.
 - Strong `X86_FUNC` overrides and host functions that call guest code do not count toward the quantum, so the quantum undercounts such work.
   T_q and Q were chosen from the V units per game frame, not compared with the console's timer interrupt.
 - `KeStallExecutionProcessor` is a host spin that guest time does not see. `PulseEvent` acts as `SetEvent` (the SDK's behaviour).
