@@ -30,6 +30,9 @@ release_local = load('release_local')
 package_release = load('package_release')
 
 
+# fetch_deps reads the SDK's pins from the SDK checkout, which only a local or release build has (CI checks out this repo only).
+SDK_PRESENT = (TOOLS.parent / 'third_party/XboxXBERecomp/cmake/XbeRecomp.cmake').is_file()
+
 class ReleaseNotesTest(unittest.TestCase):
     def test_changelog_section_ends_at_next_version(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -143,6 +146,7 @@ class RecompLauncherManifestTest(unittest.TestCase):
 
 
 class FetchDepsTest(unittest.TestCase):
+    @unittest.skipUnless(SDK_PRESENT, "needs the SDK checkout in third_party/XboxXBERecomp (CI has none)")
     def test_runs_from_a_shallow_copy_with_root(self):
         """A build image may copy the script to a shallow path (two parents only): --root must be enough."""
         root = TOOLS.parent
@@ -159,6 +163,7 @@ class FetchDepsTest(unittest.TestCase):
             self.assertIn('pass --root', missing.stderr)
             self.assertNotIn('Traceback', missing.stderr)
 
+    @unittest.skipUnless(SDK_PRESENT, "needs the SDK checkout in third_party/XboxXBERecomp (CI has none)")
     def test_check_reports_a_changed_pin(self):
         fetch_deps = load_path(TOOLS / 'release/fetch_deps.py')
         with tempfile.TemporaryDirectory() as folder:
