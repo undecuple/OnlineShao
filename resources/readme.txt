@@ -14,7 +14,9 @@ It is an early test:
   not been tested much yet.
 - Online, the screen brightness does not adapt to the scene, and a room may
   stutter briefly the first time it loads.
-- Windows and Linux players cannot play each other.
+- Copies that differ (another build, Windows and Linux, other game files)
+  can play by friend code only if both players press Play anyway; they may
+  go out of sync. Quick play only matches identical copies.
 - Mods are turned off online.
 - Your own settings (language, controls, volume, display) do not need to
   match. The host's gameplay options apply for the match.
@@ -169,7 +171,7 @@ OpenShao accepts AI assistance. Contributors must understand, review and test th
 AI policy: https://github.com/OAleex/OpenShao#ai-usage
 
 OnlineShao is a fork of OpenShao by OAleex and contributors (https://github.com/OAleex/OpenShao).
-Source of this build: https://github.com/undecuple/OnlineShao/tree/v0.6.0-online.3
+Source of this build: https://github.com/undecuple/OnlineShao/tree/v0.6.0-online.4
 The online code includes the re-psn C client (MIT, licenses/re-psn-client-MIT.txt).
 
 Code license: GPL-2.0-or-later. See licenses/LICENSE.txt and the other notices in licenses/.
