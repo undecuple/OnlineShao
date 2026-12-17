@@ -145,8 +145,9 @@ Reply HostAnswer(const uint8_t* data, size_t size, const HostOffer& offer, const
                  std::vector<uint8_t>& reply, Link& out, std::string& error) {
     lockstep::Packet packet;
     if (!lockstep::Parse(data, size, offer.session, packet) || packet.type != lockstep::Type::Hello) return Reply::Ignored;
-    auto reason = lockstep::ModsRefusal(packet.hello);
-    if (reason.empty()) reason = lockstep::Compatibility(keys, packet.hello);
+    auto reason = lockstep::ProtocolRefusal(packet.hello);
+    if (reason.empty()) reason = lockstep::ModsRefusal(packet.hello);
+    if (reason.empty() && !offer.allow_differences) reason = lockstep::Compatibility(keys, packet.hello);
     if (!reason.empty()) {
         reply = lockstep::EncodeReject({reason});
         error = "the joining player cannot play with this game: " + reason;
@@ -164,6 +165,7 @@ Reply HostAnswer(const uint8_t* data, size_t size, const HostOffer& offer, const
     out.seed = offer.seed;
     out.delay = offer.delay;
     out.peer_saves = packet.hello.saves;
+    if (offer.allow_differences) out.differences = lockstep::DifferingFields(keys, packet.hello);
     return Reply::Accepted;
 }
 

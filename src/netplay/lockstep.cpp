@@ -109,6 +109,15 @@ std::vector<uint8_t> EncodeReject(const Reject& reject) {
     w.Str(reject.reason);
     return w.out;
 }
+std::vector<uint8_t> EncodeMismatch(const Differences& differences) {
+    Writer w(Type::Mismatch);
+    const size_t count = std::min(differences.fields.size(), kMaxKeys);
+    w.U8(uint8_t(count));
+    for (size_t i = 0; i < count; ++i) w.Str(differences.fields[i]);
+    return w.out;
+}
+std::vector<uint8_t> EncodeAgree() { return Writer(Type::Agree).out; }
+std::vector<uint8_t> EncodeDecline() { return Writer(Type::Decline).out; }
 std::vector<uint8_t> EncodeInput(const Input& input) {
     Writer w(Type::Input);
     w.U32(input.session);
@@ -167,6 +176,22 @@ bool Parse(const uint8_t* data, size_t size, uint32_t session, Packet& out) {
     case uint8_t(Type::Reject):
         packet.type = Type::Reject;
         packet.reject.reason = r.Str();
+        break;
+    case uint8_t(Type::Mismatch): {
+        packet.type = Type::Mismatch;
+        const unsigned count = r.U8();
+        if (count > kMaxKeys) return false;
+        for (unsigned i = 0; i < count && r.ok; ++i) {
+            auto field = r.Str();
+            if (r.ok) packet.differences.fields.push_back(std::move(field));
+        }
+        break;
+    }
+    case uint8_t(Type::Agree):
+        packet.type = Type::Agree;
+        break;
+    case uint8_t(Type::Decline):
+        packet.type = Type::Decline;
         break;
     case uint8_t(Type::Input): {
         packet.type = Type::Input;
@@ -227,8 +252,7 @@ static std::string DescribeDifference(const std::string& key) {
     return key;  // a key this build does not know: the name is all there is
 }
 std::string Compatibility(const Keys& mine, const Hello& theirs) {
-    if (theirs.protocol != kProtocol)
-        return "a different OnlineShao build (protocol version " + std::to_string(theirs.protocol) + ", yours is " + std::to_string(kProtocol) + ")";
+    if (theirs.protocol != kProtocol) return ProtocolRefusal(theirs);
     if (theirs.digest == Digest(mine)) return {};
     auto names = DifferingSet(mine, theirs.keys);
     if (names.empty()) return "the compatibility digest differs";
@@ -238,6 +262,32 @@ std::string Compatibility(const Keys& mine, const Hello& theirs) {
         if (names.erase(known)) reason += (reason.empty() ? "" : "; ") + DescribeDifference(known);
     for (const auto& name : names) reason += (reason.empty() ? "" : "; ") + DescribeDifference(name);
     return reason;
+}
+std::string ProtocolRefusal(const Hello& theirs) {
+    return theirs.protocol == kProtocol ? std::string() : std::string(kProtocolRefusal);
+}
+std::vector<std::string> DifferingFields(const Keys& mine, const Hello& theirs) {
+    auto names = DifferingSet(mine, theirs.keys);
+    std::vector<std::string> fields;
+    for (const char* known : {"build_id", "platform", "xbox_cache_fingerprint", "guest_quantum", "mods_fingerprint"})
+        if (names.erase(known)) fields.push_back(known);
+    for (const auto& name : names) fields.push_back(name);
+    if (fields.empty() && theirs.digest != Digest(mine)) fields.push_back("digest");
+    return fields;
+}
+std::string Words(const std::string& field) {
+    if (field == "build_id") return "a different OnlineShao build";
+    if (field == "platform") return "Windows and Linux";
+    if (field == "xbox_cache_fingerprint") return "different game files";
+    if (field == "guest_quantum") return "a different timing setup";
+    if (field == "mods_fingerprint") return "mods";
+    if (field == "digest") return "different settings that could not be named";
+    return field;
+}
+std::string WordsList(const std::vector<std::string>& fields) {
+    std::string text;
+    for (const auto& field : fields) text += (text.empty() ? "" : "; ") + Words(field);
+    return text;
 }
 std::string ModsRefusal(const Hello& theirs) {
     const auto found = theirs.keys.find("mods_fingerprint");

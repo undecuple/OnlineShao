@@ -16,12 +16,13 @@
 namespace openshao::netplay::lockstep {
 inline constexpr char kMagic[4] = {'O', 'S', 'N', '1'};
 // 2: the compatibility keys are the build, the system and the game files (no settings), and ACCEPT carries the host's rules.
-inline constexpr uint32_t kProtocol = 2;
+// 3: friend-code games may differ: the MISMATCH, AGREE and DECLINE messages (docs/NETPLAY.md). Another protocol never plays.
+inline constexpr uint32_t kProtocol = 3;
 inline constexpr size_t kMaxFrames = 32;     // samples in one INPUT
 inline constexpr size_t kMaxKeys = 16;       // compatibility keys in one HELLO
 inline constexpr size_t kMaxText = 256;      // longest key, value or reason
 inline constexpr unsigned kMinDelay = 1, kMaxDelay = 8;
-enum class Type : uint8_t { Hello = 1, Accept = 2, Reject = 3, Input = 4, Bye = 5 };
+enum class Type : uint8_t { Hello = 1, Accept = 2, Reject = 3, Input = 4, Bye = 5, Mismatch = 6, Agree = 7, Decline = 8 };
 
 using Keys = std::map<std::string, std::string>;
 struct Hello {
@@ -37,6 +38,9 @@ struct Accept {
     Keys rules;            // the host's simulation-affecting settings (session_rules.h): both players play with them
 };
 struct Reject { std::string reason; };
+// The host's answer to a HELLO of the same protocol: the keys that differ (Differing order), or none when the copies agree.
+// AGREE and DECLINE carry nothing.
+struct Differences { std::vector<std::string> fields; };
 struct Input {
     uint32_t session = 0;
     uint32_t first_frame = 0;
@@ -54,11 +58,15 @@ struct Packet {
     Reject reject;
     Input input;
     Bye bye;
+    Differences differences;
 };
 
 std::vector<uint8_t> EncodeHello(const Hello& hello);
 std::vector<uint8_t> EncodeAccept(const Accept& accept);
 std::vector<uint8_t> EncodeReject(const Reject& reject);
+std::vector<uint8_t> EncodeMismatch(const Differences& differences);
+std::vector<uint8_t> EncodeAgree();
+std::vector<uint8_t> EncodeDecline();
 std::vector<uint8_t> EncodeInput(const Input& input);
 std::vector<uint8_t> EncodeBye(const Bye& bye);
 // Rejects a wrong magic, an unknown type, a count over kMaxFrames, a short or long datagram, a failed sample
@@ -76,6 +84,50 @@ inline constexpr const char* kNoMods = "off";
 // What a REJECT says when the HELLO carries a "mods_fingerprint" other than kNoMods (an older or modified build that runs
 // mods online), or an empty string. A HELLO without the key is not refused here: Compatibility compares what both sides list.
 std::string ModsRefusal(const Hello& theirs);
+// What a REJECT says when the HELLO's protocol is not ours (such players can never play), or an empty string.
+inline constexpr const char* kProtocolRefusal = "The other player runs an OnlineShao version that can't connect to yours.";
+std::string ProtocolRefusal(const Hello& theirs);
+// The keys whose value differs or is missing on one side, in a fixed order: build_id, platform, xbox_cache_fingerprint,
+// guest_quantum, mods_fingerprint, then the others by name. Empty when the HELLO's keys equal `mine` (and when its digest
+// differs although no key does, the single field "digest").
+std::vector<std::string> DifferingFields(const Keys& mine, const Hello& theirs);
+// One field in plain words: "a different OnlineShao build", "Windows and Linux", "different game files", ... An unknown key
+// is named as it is.
+std::string Words(const std::string& field);
+// The fields in plain words, joined by "; ".
+std::string WordsList(const std::vector<std::string>& fields);
+
+// The choice of two players whose copies differ, once the MISMATCH is known: Play anyway (AGREE) or Cancel (DECLINE). The match
+// goes on only when both agreed; a decline before that, from either side, ends it, even from a side that agreed first; no answer
+// for kAgreeWait ends it too. Once decided the verdict stays. Pure: the caller passes the time.
+inline constexpr std::chrono::milliseconds kAgreeWait{60000};
+enum class Verdict { Waiting, Go, LocalDeclined, PeerDeclined, TimedOut };
+class Agreement {
+public:
+    using Clock = std::chrono::steady_clock;
+    explicit Agreement(Clock::time_point start = Clock::now(), std::chrono::milliseconds limit = kAgreeWait)
+        : start_(start), limit_(limit) {}
+    void Local(bool agree) { if (verdict_ == Verdict::Waiting) { local_ = agree ? Mark::Agree : Mark::Decline; Evaluate(); } }
+    void Peer(bool agree) { if (verdict_ == Verdict::Waiting) { peer_ = agree ? Mark::Agree : Mark::Decline; Evaluate(); } }
+    bool LocalAgreed() const { return local_ == Mark::Agree; }
+    bool PeerAgreed() const { return peer_ == Mark::Agree; }
+    // The verdict at time `now`: Waiting until both agreed, one declined, or the limit passed since `start`.
+    Verdict Poll(Clock::time_point now) {
+        if (verdict_ == Verdict::Waiting && now - start_ >= limit_) verdict_ = Verdict::TimedOut;
+        return verdict_;
+    }
+private:
+    enum class Mark { None, Agree, Decline };
+    void Evaluate() {
+        if (local_ == Mark::Decline) verdict_ = Verdict::LocalDeclined;
+        else if (peer_ == Mark::Decline) verdict_ = Verdict::PeerDeclined;
+        else if (local_ == Mark::Agree && peer_ == Mark::Agree) verdict_ = Verdict::Go;
+    }
+    Clock::time_point start_;
+    std::chrono::milliseconds limit_;
+    Mark local_ = Mark::None, peer_ = Mark::None;
+    Verdict verdict_ = Verdict::Waiting;
+};
 
 struct Mismatch { uint32_t frame = 0; uint64_t local = 0, remote = 0; };
 enum class Wait { Ready, Timeout, Closed };
