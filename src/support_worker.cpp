@@ -173,9 +173,11 @@ bool StartMonitor(const Source& source) {
             throw std::runtime_error("Cannot start report worker");
         CloseHandle(process.hThread);CloseHandle(process.hProcess);
 #else
+        // The worker outlives the game: it must not keep the game's open files, such as a lock its launcher holds
+        // (Windows already starts it with bInheritHandles FALSE).
         const auto child=fork();
         if(child<0) throw std::runtime_error("Cannot start report worker");
-        if(child==0) { setsid();execl(executable.c_str(),executable.c_str(),"--support-worker",task.c_str(),nullptr);_exit(127); }
+        if(child==0) { setsid();closefrom(3);execl(executable.c_str(),executable.c_str(),"--support-worker",task.c_str(),nullptr);_exit(127); }
 #endif
         for(int i=0;i<300 && !Load(mapping->state->ready);++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         if(!Load(mapping->state->ready)) { Store(mapping->state->status,1);return false; }
