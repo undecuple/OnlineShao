@@ -23,6 +23,9 @@ static void Summaries() {
     CheckText(Summary(view), "Online \xC2\xB7 P2 \xC2\xB7 relay \xC2\xB7 ping 87 ms \xC2\xB7 delay 4", "guest, relay, ping known");
     view.ping_ms = 0;
     CheckText(Summary(view), "Online \xC2\xB7 P2 \xC2\xB7 relay \xC2\xB7 ping 0 ms \xC2\xB7 delay 4", "a zero ping is known");
+    view.unchecked = true;
+    CheckText(Summary(view), "Online \xC2\xB7 P2 \xC2\xB7 relay \xC2\xB7 ping 0 ms \xC2\xB7 delay 4 \xC2\xB7 unchecked", "an unchecked session says so");
+    view.unchecked = false;
 }
 
 static void Warnings() {
