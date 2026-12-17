@@ -161,6 +161,41 @@ void Handshake() {
               guest_error.find("build") == std::string::npos, "the guest is told which field differs, in words");
         Check(host_error.find("Windows and Linux can't play each other yet") != std::string::npos, "the host is told which field differs");
     }
+    {  // both chose Play anyway: the differences no longer refuse, another protocol still does
+        auto other = hello;
+        other.keys["platform"] = "windows";
+        other.keys["build_id"] = "0.6.0-online.4+def";
+        other.digest = lockstep::Digest(other.keys);
+        auto allowed = offer;
+        allowed.allow_differences = true;
+        std::vector<uint8_t> reply;
+        udp::Link link;
+        std::string error;
+        auto bytes = lockstep::EncodeHello(other);
+        Check(udp::HostAnswer(bytes.data(), bytes.size(), offer, keys, reply, link, error) == udp::Reply::Rejected, "differing copies are refused when nobody agreed");
+        reply.clear();
+        link = udp::Link{};
+        error.clear();
+        Check(udp::HostAnswer(bytes.data(), bytes.size(), allowed, keys, reply, link, error) == udp::Reply::Accepted && error.empty(),
+              "differing copies are accepted once both agreed");
+        Check(link.differences == std::vector<std::string>({"build_id", "platform"}), "the host keeps the differing fields");
+        lockstep::Packet packet;
+        Check(lockstep::Parse(reply.data(), reply.size(), 0, packet) && packet.type == lockstep::Type::Accept, "the answer is an ACCEPT");
+        auto same = hello;
+        link = udp::Link{};
+        bytes = lockstep::EncodeHello(same);
+        Check(udp::HostAnswer(bytes.data(), bytes.size(), allowed, keys, reply, link, error) == udp::Reply::Accepted && link.differences.empty(),
+              "identical copies leave no differences");
+        auto future = other;
+        future.protocol = lockstep::kProtocol + 1;
+        bytes = lockstep::EncodeHello(future);
+        link = udp::Link{};
+        reply.clear();
+        Check(udp::HostAnswer(bytes.data(), bytes.size(), allowed, keys, reply, link, error) == udp::Reply::Rejected &&
+              error.find(lockstep::kProtocolRefusal) != std::string::npos, "another protocol is refused even after both agreed");
+        Check(lockstep::Parse(reply.data(), reply.size(), 0, packet) && packet.type == lockstep::Type::Reject &&
+              packet.reject.reason == lockstep::kProtocolRefusal, "the REJECT carries the version message");
+    }
     {  // nobody answers
         udp::Socket silent;
         std::string error;

@@ -295,8 +295,10 @@ void Compatibility_() {
     Check(Digest(host) != Digest(guest.keys) && Digest(host) == Digest(Keys(host)), "the digest follows the values");
     Hello old = guest;
     old.protocol = kProtocol + 1;
-    Check(Compatibility(host, old).find("different OnlineShao build") != std::string::npos, "a protocol mismatch is a different build");
-    Check(kProtocol == 2, "the protocol with host rules and the new key fields is 2");
+    Check(Compatibility(host, old) == kProtocolRefusal, "a protocol mismatch is refused with the version message");
+    Check(ProtocolRefusal(old) == kProtocolRefusal && ProtocolRefusal(guest).empty(), "only another protocol is a protocol refusal");
+    Check(std::string(kProtocolRefusal) == "The other player runs an OnlineShao version that can't connect to yours.", "the refusal's words");
+    Check(kProtocol == 3, "the protocol with the MISMATCH, AGREE and DECLINE messages is 3");
     Reject reject{Compatibility(host, p.hello)};
     Check(Parses(EncodeReject(reject), p, 0) && p.reject.reason.find("Windows and Linux") != std::string::npos, "the REJECT carries the words");
 }
@@ -339,6 +341,102 @@ void Ping() {
     Exchange(b, a, true);  // carries b's ack of a's frame 2
     Check(a.PingMs() >= 0, "the ack of a sent frame gives a ping");
 }
+
+// Friend-code games may differ: the fields, in plain words, in a fixed order, and the three new messages.
+void MismatchFields() {
+    Keys host = {{"build_id", "0.6.0-online.4+abc"}, {"platform", "linux"}, {"mods_fingerprint", "off"}, {"xbox_cache_fingerprint", "cache"}};
+    Hello guest;
+    guest.keys = host;
+    guest.digest = Digest(host);
+    Check(DifferingFields(host, guest).empty(), "equal copies have no differing field");
+    guest.keys["xbox_cache_fingerprint"] = "other";
+    guest.keys["platform"] = "windows";
+    guest.keys["build_id"] = "0.6.0-online.3+abc";
+    guest.digest = Digest(guest.keys);
+    const auto fields = DifferingFields(host, guest);
+    Check(fields == std::vector<std::string>({"build_id", "platform", "xbox_cache_fingerprint"}), "the differing fields come in a fixed order");
+    Check(WordsList(fields) == "a different OnlineShao build; Windows and Linux; different game files", "the fields in plain words");
+    guest.keys.erase("platform");
+    guest.keys["zzz_new"] = "1";
+    guest.digest = Digest(guest.keys);
+    const auto more = DifferingFields(host, guest);
+    Check(more == std::vector<std::string>({"build_id", "platform", "xbox_cache_fingerprint", "zzz_new"}), "a missing key differs and an unknown key is last");
+    Check(Words("zzz_new") == "zzz_new", "an unknown key is named as it is");
+    Hello stale = guest;
+    stale.keys = host;
+    Check(DifferingFields(host, stale) == std::vector<std::string>({"digest"}), "a digest that disagrees with equal keys is named");
+
+    Packet p;
+    Differences sent;
+    sent.fields = fields;
+    Check(Parses(EncodeMismatch(sent), p, 0) && p.type == Type::Mismatch && p.differences.fields == fields, "MISMATCH round trip");
+    Check(Parses(EncodeMismatch(Differences{}), p, 0) && p.type == Type::Mismatch && p.differences.fields.empty(), "an empty MISMATCH means the copies agree");
+    Check(Parses(EncodeAgree(), p, 0) && p.type == Type::Agree, "AGREE round trip");
+    Check(Parses(EncodeDecline(), p, 0) && p.type == Type::Decline, "DECLINE round trip");
+    auto long_agree = EncodeAgree();
+    long_agree.push_back(0);
+    Check(Rejects(long_agree), "AGREE with trailing bytes is rejected");
+    auto short_mismatch = EncodeMismatch(sent);
+    short_mismatch.pop_back();
+    Check(Rejects(short_mismatch), "a cut MISMATCH is rejected");
+    auto many = EncodeMismatch(Differences{});
+    many[5] = uint8_t(kMaxKeys + 1);
+    Check(Rejects(many), "a MISMATCH with too many fields is rejected");
+}
+
+// Both agree, one declines, nobody answers, a decline after agreeing.
+void AgreementStates() {
+    using Clock = Agreement::Clock;
+    const auto t0 = Clock::now();
+    {
+        Agreement a(t0);
+        Check(a.Poll(t0) == Verdict::Waiting, "a fresh choice waits");
+        a.Local(true);
+        Check(a.Poll(t0) == Verdict::Waiting && a.LocalAgreed() && !a.PeerAgreed(), "one agreement is not enough");
+        a.Peer(true);
+        Check(a.Poll(t0) == Verdict::Go, "both agreeing goes on");
+        a.Peer(false);
+        a.Local(false);
+        Check(a.Poll(t0 + std::chrono::hours(1)) == Verdict::Go, "a verdict stays once decided");
+    }
+    {
+        Agreement a(t0);
+        a.Peer(true);
+        a.Local(true);
+        Check(a.Poll(t0) == Verdict::Go, "the order of the two answers does not matter");
+    }
+    {
+        Agreement a(t0);
+        a.Local(true);
+        a.Peer(false);
+        Check(a.Poll(t0) == Verdict::PeerDeclined, "the other player's decline ends it");
+    }
+    {
+        Agreement a(t0);
+        a.Peer(true);
+        a.Local(false);
+        Check(a.Poll(t0) == Verdict::LocalDeclined, "our own decline ends it");
+    }
+    {
+        Agreement a(t0);
+        a.Local(true);
+        a.Local(false);
+        Check(a.Poll(t0) == Verdict::LocalDeclined, "a decline after agreeing counts");
+        Agreement b(t0);
+        b.Peer(true);
+        b.Peer(false);
+        Check(b.Poll(t0) == Verdict::PeerDeclined, "the other player's decline after agreeing counts");
+    }
+    {
+        Agreement a(t0);
+        a.Local(true);
+        Check(a.Poll(t0 + kAgreeWait - std::chrono::milliseconds(1)) == Verdict::Waiting, "before 60 s it still waits");
+        Check(a.Poll(t0 + kAgreeWait) == Verdict::TimedOut, "no answer in 60 s ends it");
+        a.Peer(true);
+        Check(a.Poll(t0 + kAgreeWait) == Verdict::TimedOut, "a late answer does not revive it");
+    }
+    Check(kAgreeWait == std::chrono::seconds(60), "the wait is 60 s");
+}
 }  // namespace
 
 int main() {
@@ -348,6 +446,8 @@ int main() {
     AckIsContiguous();
     DelaySchedule();
     Compatibility_();
+    MismatchFields();
+    AgreementStates();
     Hashes();
     Waiting();
     Ping();
