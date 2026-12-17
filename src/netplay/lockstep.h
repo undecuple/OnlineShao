@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -8,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "netplay/frame_input.h"
+#include "netplay/status_text.h"
 
 // Wire format and delay-based lockstep state of an online session. Pure code: no sockets, no guest memory.
 // All integers are little endian; every datagram starts with kMagic and a u8 Type.
@@ -105,6 +107,9 @@ public:
     bool Slow(uint32_t boundary);
     uint32_t PeerAck() const;
     uint32_t RemoteNext() const;  // every remote frame below this one is known
+    // The measured round trip in ms (status::PingMeter, fed by AddLocal and the acks of Receive), -1 while unknown. Lock free,
+    // so the status line can read it from the render thread; nothing in the lockstep logic reads it.
+    int PingMs() const { return ping_ms_.load(std::memory_order_relaxed); }
 private:
     bool MergedLocked(uint32_t frame, FrameSample& out) const;
     void CompareLocked();
@@ -112,6 +117,8 @@ private:
     mutable std::mutex lock_;
     std::condition_variable cv_;
     std::map<uint32_t, PadSample> local_, remote_;
+    status::PingMeter ping_;      // under lock_; display only
+    std::atomic<int> ping_ms_{-1};  // ping_.Ms(), republished after each sample
     uint32_t local_next_;   // the next frame AddLocal schedules
     uint32_t remote_next_;  // contiguous frames known: [0, remote_next_)
     uint32_t peer_ack_ = 0;

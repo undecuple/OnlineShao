@@ -299,6 +299,18 @@ void Waiting() {
     Check(a.Closed() && a.WaitFor(5, out, std::chrono::seconds(5)) == Wait::Closed, "a closed session ends the wait");
     Check(a.WaitFor(0, out, std::chrono::seconds(5)) == Wait::Ready, "known frames stay available after a BYE");
 }
+
+// The round trip is display only: unknown until an ack of a frame this side sent comes back, then never negative.
+void Ping() {
+    Lockstep a(0, 2), b(1, 2);
+    Check(a.PingMs() == -1 && b.PingMs() == -1, "the ping is unknown before any ack");
+    a.AddLocal(0, PadA(0));
+    b.AddLocal(0, PadB(0));
+    Exchange(a, b, true);
+    Check(b.PingMs() == -1, "a datagram without an ack of our frame measures nothing");
+    Exchange(b, a, true);  // carries b's ack of a's frame 2
+    Check(a.PingMs() >= 0, "the ack of a sent frame gives a ping");
+}
 }  // namespace
 
 int main() {
@@ -310,6 +322,7 @@ int main() {
     Compatibility_();
     Hashes();
     Waiting();
+    Ping();
     if (failures) { std::printf("%u failures\n", failures); return 1; }
     std::printf("ok\n");
     return 0;

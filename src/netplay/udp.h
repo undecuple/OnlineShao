@@ -97,13 +97,15 @@ public:
     ~Endpoint();
     void SetAccept(std::vector<uint8_t> accept) { accept_ = std::move(accept); }  // before Start
     void SetDropEvery(unsigned n) { drop_every_ = n; }  // before Start; tests: drops every nth datagram sent
-    void SetTransport(Transport transport) { transport_ = std::move(transport); relay_ = transport_.relay; }  // before Start
+    void SetTransport(Transport transport) { transport_ = std::move(transport); relay_ = transport_.relay; relayed_.store(relay_); }  // before Start
     void Start();
     void Kick() { kick_.store(true); }  // a new local frame is ready: send once now (within about 1 ms)
     void Stop(bool bye);
     uint64_t Sent() const { return sent_.load(); }
     uint64_t Dropped() const { return dropped_.load(); }
     uint64_t Received() const { return received_.load(); }
+    // The datagrams go through the server's relay (decided before Start, or when the peer reached us only through it). Display only.
+    bool Relayed() const { return relayed_.load(std::memory_order_relaxed); }
 private:
     void Run();
     void Handle(const uint8_t* data, size_t size, const Address& from);
@@ -117,6 +119,7 @@ private:
     unsigned drop_every_ = 0;
     std::atomic<bool> stop_{false}, bye_{false}, kick_{false};
     std::atomic<uint64_t> sent_{0}, dropped_{0}, received_{0};
+    std::atomic<bool> relayed_{false};  // relay_, readable from other threads
     uint64_t datagrams_ = 0;  // the network thread's count, for SetDropEvery
     Transport transport_;
     bool relay_ = false, server_lost_ = false;  // the network thread's (relay_ is set before Start)

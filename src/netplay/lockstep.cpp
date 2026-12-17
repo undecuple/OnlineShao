@@ -8,6 +8,9 @@
 
 namespace openshao::netplay::lockstep {
 namespace {
+int64_t SteadyMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 struct Writer {
     std::vector<uint8_t> out;
     void U8(uint8_t v) { out.push_back(v); }
@@ -219,6 +222,7 @@ void Lockstep::AddLocal(uint32_t boundary, const PadSample& sample) {
     const uint32_t frame = boundary + delay_;
     local_[frame] = sample;
     local_next_ = std::max(local_next_, frame + 1);
+    ping_.Sent(frame, SteadyMs());
 }
 
 bool Lockstep::MergedLocked(uint32_t frame, FrameSample& out) const {
@@ -279,6 +283,9 @@ bool Lockstep::Receive(const Input& input) {
     std::lock_guard guard(lock_);
     heard_ = std::chrono::steady_clock::now();
     peer_ack_ = std::max(peer_ack_, input.ack);
+    // Display only (the status line): the time from sending a frame to its ack. Nothing below reads it.
+    ping_.Acked(input.ack, SteadyMs());
+    ping_ms_.store(ping_.Ms(), std::memory_order_relaxed);
     bool learned = false;
     for (size_t i = 0; i < input.samples.size() && i < kMaxFrames; ++i) {
         const uint32_t frame = input.first_frame + uint32_t(i);

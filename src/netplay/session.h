@@ -6,6 +6,7 @@
 #include <vector>
 #include "core/input.h"
 #include "netplay/rendezvous.h"
+#include "netplay/status_text.h"
 
 // Recording, replay and state hashes: the deterministic base of online play.
 // While a session is active, every input::Poll returns the fixed sample of the current frame.
@@ -56,6 +57,10 @@ void AdoptMatch(Match match);
 lockstep::Keys CompatibilityKeys();
 // The mode is Online (host or join, direct or through a server). Mods are not loaded then. Recording and replay are not online.
 bool OnlineRequested();
+// What the in-game status line shows (src/online_status.cpp): fills `view` and returns true while an online session runs, false
+// otherwise. Host side only and display only: it reads atomics (no session lock, nothing that waits), writes no guest memory and
+// calls no guest code, so it can run on the render thread at any time without touching the frame boundary or the lockstep.
+bool OnlineStatus(status::View& view);
 // The live device poll that recording samples; set once by the controller layer.
 void SetLiveSource(input::Pad (*live)(int));
 bool Requested();

@@ -84,6 +84,16 @@ std::atomic<bool> g_online{false};  // the mode is Online: host or join, direct 
 std::atomic<bool> g_active{false};
 std::atomic<uint32_t> g_seed{0};
 std::atomic<int> g_start_exit{kMismatch};  // the exit code of the last failed Start
+// What the in-game status line reads (OnlineStatus), from the render thread and without the session lock: the lockstep state and
+// the endpoint (never destroyed, see State), when the frame boundary began its current wait for the peer (steady clock ms, 0 when
+// it is not waiting), and the first desync frame (0 for none). Written by the frame boundary; nothing in the game reads them.
+std::atomic<lockstep::Lockstep*> g_net{nullptr};
+std::atomic<udp::Endpoint*> g_endpoint{nullptr};
+std::atomic<int64_t> g_wait_since_ms{0};
+std::atomic<uint32_t> g_desync_frame{0};
+int64_t SteadyMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 int ExitCodeFor(rendezvous::Failure failure) {
     switch (failure) {
     case rendezvous::Failure::Server: return kServerUnreachable;
@@ -321,11 +331,14 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
     if (room) s.endpoint->SetTransport(std::move(transport));
     if (host) s.endpoint->SetAccept(link.accept);
     s.endpoint->Start();
+    g_net.store(s.net.get());
+    g_endpoint.store(s.endpoint.get());
     LOGR("netplay: connected as player %d, input delay %u frames, seed %u", host ? 1 : 2, link.delay, seed);
     return true;
 }
 void ReportDesync(State& s, const lockstep::Mismatch& m) {
     if (!s.desync_frame) s.desync_frame = m.frame;
+    g_desync_frame.store(s.desync_frame, std::memory_order_relaxed);
     LOGW("netplay: desync at frame %u: local hash %016" PRIx64 ", remote hash %016" PRIx64, m.frame, m.local, m.remote);
     if (s.report) {
         const std::string line = "{\"desync\":true,\"frame\":" + std::to_string(m.frame) + ",\"local\":\"" + Hex64(m.local) +
@@ -408,6 +421,20 @@ lockstep::Keys CompatibilityKeys() {
     return keys;
 }
 bool OnlineRequested() { return g_online.load(); }
+bool OnlineStatus(status::View& view) {
+    if (!g_online.load(std::memory_order_relaxed) || !g_active.load(std::memory_order_relaxed)) return false;
+    const auto* net = g_net.load();
+    const auto* endpoint = g_endpoint.load();
+    if (!net || !endpoint) return false;
+    view.player = int(net->LocalPlayer()) + 1;
+    view.delay = net->Delay();
+    view.relay = endpoint->Relayed();
+    view.ping_ms = net->PingMs();
+    const int64_t since = g_wait_since_ms.load(std::memory_order_relaxed);
+    view.waited_ms = since ? int(std::min<int64_t>(SteadyMs() - since, 1000000)) : 0;
+    view.desync_frame = g_desync_frame.load(std::memory_order_relaxed);
+    return true;
+}
 void AdoptMatch(Match match) {
     auto& s = S();
     std::lock_guard guard(s.lock);
@@ -627,6 +654,7 @@ Step OnlineStep(State& s, std::unique_lock<std::mutex>& guard, uint32_t boundary
     FrameSample merged{};
     bool warned = false;
     lockstep::Wait result;
+    g_wait_since_ms.store(SteadyMs(), std::memory_order_relaxed);  // for the status line only
     for (;;) {
         result = net.WaitFor(frame, merged, 250ms);
         if (result != lockstep::Wait::Timeout) break;
@@ -636,6 +664,7 @@ Step OnlineStep(State& s, std::unique_lock<std::mutex>& guard, uint32_t boundary
         }
         if (net.SinceHeard() > 10s) break;
     }
+    g_wait_since_ms.store(0, std::memory_order_relaxed);
     guard.lock();
     if (warned) ++s.long_waits;
     if (s.finished) return Step::Finished;

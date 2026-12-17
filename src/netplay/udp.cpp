@@ -276,7 +276,7 @@ void Endpoint::Handle(const uint8_t* data, size_t size, const Address& from) {
     lockstep::Packet packet;
     if (!lockstep::Parse(payload, payload_size, session_, packet)) return;
     // The guest reached us only through the relay (our ACCEPT did not get through on the direct path): answer the same way.
-    if (wrapped && !relay_ && packet.type == lockstep::Type::Hello && !accept_.empty()) relay_ = true;
+    if (wrapped && !relay_ && packet.type == lockstep::Type::Hello && !accept_.empty()) { relay_ = true; relayed_.store(true); }
     state_.Heard();
     switch (packet.type) {
     case lockstep::Type::Input: ++received_; state_.Receive(packet.input); break;
