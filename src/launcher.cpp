@@ -51,6 +51,7 @@
 #include "mouse.h"
 #include "netplay/online.h"
 #include "performance_overlay.h"
+#include "recomplauncher.h"
 #include "runtime_paths.h"
 #include "support_report.h"
 #include "updater.h"
@@ -1647,7 +1648,9 @@ bool Show() {
     try { s.settings = Read(Disk()); }
     catch (const std::exception& e) { paths::ReportError(L"Cannot read settings.toml.\n" + Wide(e.what())); return false; }
     s.data_folder = paths::Root(); s.save_folder = paths::SaveRoot();
-    s.check_updates = CheckUpdatesEnabled();
+    // RecompLauncher brings the updates: no check, no offer and no updater under it.
+    const bool under_recomplauncher = recomplauncher::Running();
+    s.check_updates = CheckUpdatesEnabled() && !under_recomplauncher;
     s.discord_presence = DiscordPresenceEnabled();
     if (s.language_saved.empty() && (!automated || first_run_test)) s.OpenLanguage(true);
     if (!options.launcher_test.empty()) return RunAutomated(s);
@@ -1667,8 +1670,8 @@ bool Show() {
         return PlayWithSavedSettings();
     }
     s.mods = std::make_unique<mods::Browser>(paths::Mods());
-    s.updater = std::make_unique<update::Updater>(app::ExeDir(), paths::Cache() / "update", mods::RecompVersion);
-    if (s.check_updates) s.updater->Tick();
+    if (!under_recomplauncher) s.updater = std::make_unique<update::Updater>(app::ExeDir(), paths::Cache() / "update", mods::RecompVersion);
+    if (s.check_updates && s.updater) s.updater->Tick();
     if (!paths::MoveWarning().empty()) s.Message(T("message.folder_move"), paths::MoveWarning());
     // The re-psn desktop app starts OpenShao with PSNR_SERVER, PSNR_TITLE and PSNR_ROOM: join that room. The command line's own
     // --netplay-* options (already online) take precedence, and with no game chosen yet the Game page stays first.

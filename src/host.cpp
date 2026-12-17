@@ -18,6 +18,7 @@
 
 #include "host.h"
 #include "option_args.h"
+#include "recomplauncher.h"
 #include "cpu/x86_context.h"
 #include "core/log.h"
 #include "core/input.h"
@@ -273,6 +274,8 @@ int Configure() {
         std::fflush(stdout);
         return 1;
     }
+    // Under RecompLauncher (RECOMPLAUNCHER=1) the folder it gives is the data folder, with the saves inside it.
+    recomplauncher::ApplyData(recomplauncher::DataFolder(), options.data_dir, options.save_dir, options.portable_saves);
     std::string error;
     if (!paths::Initialize(app::ExeDir(), options.background, options.data_dir, error, options.paths || options.support_report || options.restart_parent!=0)) {
         if (paths::DataInUse()) { ShowAlreadyOpen(); return kAlreadyOpen; }
