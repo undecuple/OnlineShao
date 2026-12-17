@@ -1,5 +1,7 @@
 #include "restart.h"
+#include "controller.h"
 #include "kernel/kernel.h"
+#include "netplay/versus_boot.h"
 #include <atomic>
 #include <cstring>
 #include <string_view>
@@ -20,8 +22,8 @@ X86_FUNC(sub_00128DE0) {
         name+=c=='\\'?'/':c>='a' && c<='z'?char(c-'a'+'A'):c;
     }
     const bool startup=name.ends_with("/FRONT/MOVIES/MIDWAY.SFD") || name.ends_with("/FRONT/MOVIES/OPENING.SFD");
-    if(openshao::restart::Resuming() && startup) {
-        LOGR("Language restart: skipped startup movie %s",name.c_str());
+    if(openshao::restart::SkipsStartupMovie(startup,openshao::restart::VersusBoot(),openshao::restart::Resuming())) {
+        LOGR("Boot: skipped startup movie %s",name.c_str());
         // The retail movie wrapper treats four as normal end-of-playback. Its caller cleans the arguments.
         kernel::Return(ctx,4,0);
     } else __imp__sub_00128DE0(ctx,base);
@@ -36,10 +38,17 @@ X86_FUNC(sub_00128DE0) {
 
 X86_EXTERN_FUNC(__imp__sub_00013391);
 X86_FUNC(sub_00013391) {
-    if(!openshao::restart::Resuming()){__imp__sub_00013391(ctx,base);return;}
-    // Route 1 skips the title but still needs its profile setup.
+    // An online session's first entry opens on the Versus roster; the one-shot is taken here, so later entries run the original.
+    const bool versus=openshao::restart::VersusBootState().Take();
+    if(!versus && !openshao::restart::Resuming()){__imp__sub_00013391(ctx,base);return;}
+    if(versus) {
+        // Player 1 on pad port 0, player 2 on port 1: the table 0x15A6D0 writes (0x50FFEC+n*8). 0x50FFE8 is the RNG index word.
+        kernel::W32(0x50FFEC,0);
+        kernel::W32(0x50FFEC+8,1);
+    }
+    // Route 1 skips the title but still needs its profile setup; route 2 goes on to the Versus roster.
     const auto previous=kernel::R32(0x514738);
-    kernel::W32(0x514738,1);
+    kernel::W32(0x514738,openshao::restart::BootRoute(versus,openshao::restart::Resuming()));
     __imp__sub_00013391(ctx,base);
     kernel::W32(0x514738,previous);
     const auto saved=ctx;
@@ -52,6 +61,12 @@ X86_FUNC(sub_00013391) {
     kernel::W32(0x598308,brightness);
     kernel::CallGuest(ctx,0x123A50,{brightness});
     ctx=saved;
+    if(versus) {
+        // As the front end does on Versus: Main's input never runs while the roster is on top.
+        openshao::controller::SetMultiplayer(true);
+        LOGR("Online boot: Versus roster ready; save_space_ready=%u",kernel::G<uint8_t>(0x59E5F4));
+        return;
+    }
     LOGR("Language restart: native profile initialized; save_space_ready=%u",kernel::G<uint8_t>(0x59E5F4));
     openshao::restart::MainMenuReady();
 }
