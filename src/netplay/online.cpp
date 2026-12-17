@@ -42,6 +42,10 @@ std::string CompatKey(const lockstep::Keys& keys) {
     return std::string("osh-") + hex;
 }
 
+std::string ServerKeyFor(bool quick_play, const lockstep::Keys& keys) {
+    return quick_play ? CompatKey(keys) : std::string();
+}
+
 QuickPlayChoice DecideQuickPlay(const std::vector<RoomEntry>& rooms, const std::function<JoinOutcome(uint64_t)>& try_join) {
     QuickPlayChoice choice;
     for (const auto& room : rooms) {

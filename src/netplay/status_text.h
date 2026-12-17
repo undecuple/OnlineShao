@@ -20,8 +20,9 @@ struct View {
     unsigned delay = 0;        // input delay in frames
     int waited_ms = 0;         // how long the frame boundary has waited for the peer's input; 0 when it is not waiting
     uint32_t desync_frame = 0; // the first frame whose hashes differed; 0 for none
+    bool unchecked = false;    // the copies differ and both players chose Play anyway
 };
-// "Online · P1 · direct · ping 42 ms · delay 2" ("ping --" while unknown).
+// "Online · P1 · direct · ping 42 ms · delay 2" ("ping --" while unknown), then " · unchecked" for an unchecked session.
 std::string Summary(const View& view);
 // "Waiting for the other player... 3 s" once waited_ms passed kWaitWarnMs; otherwise empty. The seconds count up to
 // kWaitLimitSeconds and stay there.

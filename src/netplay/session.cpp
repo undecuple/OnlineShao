@@ -82,6 +82,8 @@ struct State {
     bool peer_left = false;
     uint64_t long_waits = 0;  // frame waits that passed 250 ms
     uint32_t desync_frame = 0;  // first frame whose hashes differed; 0 for none
+    bool unchecked = false;     // a friend-code match whose copies differ, and both players chose Play anyway (AdoptMatch)
+    std::vector<std::string> differences;  // the differing keys of that match
     // --rng-log pause probe: the last values of 0x5892AC and 0x6C03D4 written to the log (~0 before the first line).
     uint32_t pause_seen = ~0u;
 };
@@ -102,6 +104,7 @@ std::atomic<lockstep::Lockstep*> g_net{nullptr};
 std::atomic<udp::Endpoint*> g_endpoint{nullptr};
 std::atomic<int64_t> g_wait_since_ms{0};
 std::atomic<uint32_t> g_desync_frame{0};
+std::atomic<bool> g_unchecked{false};  // the session plays with differences the players accepted: the status line says "unchecked"
 // The digest of the host's rules, the first link of every state hash (GameplayHash); 0 outside an online session.
 std::atomic<uint64_t> g_rules_seed{0};
 RuleHooks g_rule_hooks;  // set once before Start
@@ -196,13 +199,20 @@ constexpr const char* kPlatform = "windows";
 #else
 constexpr const char* kPlatform = "linux";
 #endif
-std::string BuildId() { return std::string(OPENSHAO_RECOMP_VERSION) + "+" + OPENSHAO_BUILD_ID; }
+// TEST ONLY: OPENSHAO_TEST_BUILD_ID and OPENSHAO_TEST_PLATFORM replace the build id and the system name in the compatibility keys,
+// so a scripted test can make two copies on one machine look different (docs/NETPLAY.md). A normal run never sets them.
+std::string EnvOr(const char* name, const std::string& fallback) {
+    const char* value = std::getenv(name);
+    return value && *value ? std::string(value).substr(0, 64) : fallback;
+}
+std::string BuildId() { return EnvOr("OPENSHAO_TEST_BUILD_ID", std::string(OPENSHAO_RECOMP_VERSION) + "+" + OPENSHAO_BUILD_ID); }
+std::string Platform() { return EnvOr("OPENSHAO_TEST_PLATFORM", kPlatform); }
 // What the two players of an online session must share, from the conditions already measured (the xbox cache fingerprint walks the
 // whole game dump, so it is computed once): the build, the system, the game files, mods (none) and a non-default quantum. Settings
 // and the executable file are not here: personal settings may differ, the host's rules travel in ACCEPT, and the file differs
 // between platforms for one build. The protocol is checked by the HELLO itself and added by online::CompatKey.
 lockstep::Keys OnlineKeys(const std::map<std::string, std::string>& conditions) {
-    lockstep::Keys keys = {{"build_id", BuildId()}, {"platform", kPlatform}};
+    lockstep::Keys keys = {{"build_id", BuildId()}, {"platform", Platform()}};
     for (const char* name : {"xbox_cache_fingerprint", "mods_fingerprint", "guest_quantum"}) {
         const auto found = conditions.find(name);
         if (found != conditions.end()) keys[name] = found->second;
@@ -343,6 +353,7 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
         if (settings.auto_delay) delay = online::AutoDelay(s.rendezvous ? s.rendezvous->PeerRttEstimateMs() : -1);
         offer.delay = uint8_t(std::clamp(delay, lockstep::kMinDelay, lockstep::kMaxDelay));
         offer.saves = saves;
+        offer.allow_differences = s.unchecked;  // both players chose Play anyway in the launcher
         if (g_rule_hooks.collect) offer.rules = g_rule_hooks.collect();
     } else {
         hello.keys = keys;
@@ -365,6 +376,11 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
         if (!udp::GuestHandshake(settings.address, settings.port, hello, 30s, link, error)) return false;
     }
     if (link.peer_saves != saves) LOGW("netplay: the save folders differ between the two players; unlocks may differ, so the Versus rosters may differ and the session may drift");
+    if (s.unchecked) {
+        const auto& named = s.differences.empty() ? link.differences : s.differences;
+        LOGW("netplay: playing with differences: %s", named.empty() ? "(none named)" : lockstep::WordsList(named).c_str());
+        g_unchecked.store(true);
+    }
     // The host's rules apply to both players, in memory and for this session only, before frame 0 (the guest's settings.toml is
     // never written with them). Both sides start the state hash chain from the digest of the rules, so a copy that did not apply
     // them is a desync at the first comparison.
@@ -494,6 +510,7 @@ bool OnlineStatus(status::View& view) {
     const int64_t since = g_wait_since_ms.load(std::memory_order_relaxed);
     view.waited_ms = since ? int(std::min<int64_t>(SteadyMs() - since, 1000000)) : 0;
     view.desync_frame = g_desync_frame.load(std::memory_order_relaxed);
+    view.unchecked = g_unchecked.load(std::memory_order_relaxed);
     return true;
 }
 void AdoptMatch(Match match) {
@@ -505,6 +522,8 @@ void AdoptMatch(Match match) {
     s.settings.auto_delay = match.delay == 0;
     if (match.delay) s.settings.delay = match.delay;
     s.rendezvous = std::move(match.rendezvous);
+    s.unchecked = match.unchecked;
+    s.differences = std::move(match.differences);
     s.mode = Mode::Online;
     g_requested.store(true);
     g_online.store(true);

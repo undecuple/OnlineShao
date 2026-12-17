@@ -49,6 +49,10 @@ struct Match {
     rendezvous::Config server;  // enabled; the room is the one in `rendezvous`
     bool host = false;          // the role: the room's creator is the host (player 1)
     unsigned delay = 0;         // 1 to 8, or 0 for auto
+    // A friend-code match whose copies differ and both players chose Play anyway (Rendezvous::Negotiate): the session is
+    // "unchecked". `differences` are the differing keys, for the log; the host then accepts the joining copy's different keys.
+    bool unchecked = false;
+    std::vector<std::string> differences;
 };
 // Turns the session online with a finished match. Call before the game's files are mounted (mods stay off from here on) and
 // before Start; the CLI's own --netplay-* settings are replaced.

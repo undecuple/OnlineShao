@@ -6,6 +6,7 @@ std::string Summary(const View& view) {
     text += view.relay ? " \xC2\xB7 relay" : " \xC2\xB7 direct";
     text += view.ping_ms >= 0 ? " \xC2\xB7 ping " + std::to_string(view.ping_ms) + " ms" : " \xC2\xB7 ping --";
     text += " \xC2\xB7 delay " + std::to_string(view.delay);
+    if (view.unchecked) text += " \xC2\xB7 unchecked";
     return text;
 }
 std::string Waiting(int waited_ms) {
