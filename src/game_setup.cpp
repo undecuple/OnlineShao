@@ -7,6 +7,10 @@
 #include <shlobj.h>
 #include <commctrl.h>
 #include <wrl/client.h>
+#if defined(__MINGW32__) && !defined(__CRT_UUID_DECL_IProgressDialog_DONE)
+// MinGW's headers do not declare IProgressDialog's IID for __uuidof (MSVC's do): {EBBC7C04-315E-11D2-B62F-006097DF5BD4}.
+__CRT_UUID_DECL(IProgressDialog, 0xEBBC7C04, 0x315E, 0x11D2, 0xB6, 0x2F, 0x00, 0x60, 0x97, 0xDF, 0x5B, 0xD4)
+#endif
 #else
 #include <unistd.h>
 #include "linux/linux_platform.h"
