@@ -12,8 +12,8 @@ Online play is an **early test**: read [What it does not do yet](#what-it-does-n
   server, then starts the game for both players at the same moment:
   - **Quick play:** a random opponent.
   - **Play with a friend:** a private room with an 8-symbol code.
-- **Only matching installs meet.** The server matches you only with players who have the same OnlineShao build, the same
-  settings and the same game cache.
+- **Only matching installs meet.** The server matches you only with players who have the same OnlineShao release, the same
+  system (Windows or Linux) and the same game files. Your personal settings do not have to match.
 - **Direct when it can be.** The two PCs connect to each other directly when their networks allow it. If they cannot, and the
   server offers a relay, the game data goes through the server instead.
 - **Input delay.** Your controller input takes effect a couple of frames later on both screens, so a slow packet does not
@@ -91,8 +91,16 @@ The line only reads the connection and draws on top of the picture; it cannot ch
   select, with player 1 (the host) on pad 1 and player 2 on pad 2. Back leaves the roster for the main menu. A full match
   started from this roster has not been tested yet. Fighters still locked in your save show their unlock hint instead. If
   your save folders differ, the log warns that the Versus rosters may differ and the session may drift.
-- **Same build, same settings.** If you changed a setting, the other player must change it too, or the server will not match
-  you. The message is "The other player has a different version, settings or mods."
+- **What must match: same release, same system, same game files.** Your language, controls, mouse, window and graphics
+  options, volume, Discord and update settings are yours and may differ. If the other player has another OnlineShao release,
+  another system, or a game dump that differs from yours, the match is refused with "The other player has a different
+  OnlineShao build, system (Windows/Linux) or game files." Windows and Linux players cannot play each other yet: whether the
+  game stays in step across the two is not proven.
+- **The host's gameplay options apply for the match.** The Enhancements and the original game options that change how the game
+  plays (camera options, restored dialogue, Scorpion's unfiltered voice, cinematic bars, Versus rounds and time, camera
+  reverse, audio output and the "override original options" switch) are the host's for the whole match, on both PCs. Your own
+  values come back when the match ends: they are never written to your `settings.toml`, and changing them in the in-game
+  menu during a match does not change the match. The log lists the rules that were applied.
 - **The relay is up to the server.** The default server has no relay right now, so two players whose networks block a direct
   connection cannot play there yet.
 
@@ -100,7 +108,7 @@ The line only reads the connection and draws on top of the picture; it cannot ch
 
 Online play connects to the re-psn server shown in **Server** (by default `play.undecuple.com:36100`). That server sees your
 network address and a player name made of random digits, and so does the other player's PC when you connect directly. The
-server also lists open rooms, with a checksum of the build and settings, but no personal data. You can use any other re-psn
+server also lists open rooms, with a checksum of the build, the system and the game files, but no personal data. You can use any other re-psn
 server by changing the Server field.
 
 ## If something goes wrong
@@ -112,7 +120,7 @@ server by changing the Server field.
 | A room code has 8 letters and digits. | Type all 8 symbols of the code. |
 | Too many wrong codes. | Wait a minute, then try again. |
 | That room is gone or full. | The host cancelled, or somebody else joined first. Ask for a new code. |
-| The other player has a different version, settings or mods. | Use the same OnlineShao release and the same settings. |
+| The other player has a different OnlineShao build, system (Windows/Linux) or game files. | Use the same OnlineShao release on the same system, with the same game files. Your settings do not matter. The log lists your build, system and game files fingerprint, so you can compare it with the other player's. |
 | Nobody joined in time. | Try again, or use a room code with a friend. |
 | The relay is unavailable, and this connection needs it. | Your networks block a direct connection. Try a server with a relay. |
 

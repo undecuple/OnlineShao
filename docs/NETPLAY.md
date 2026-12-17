@@ -221,13 +221,43 @@ Each datagram repeats every input the peer has not confirmed (up to 32 frames), 
 A datagram goes out right after each new local frame and again every 16 ms while the game waits for the peer; nothing else is sent more often.
 A normal exit sends BYE and the other side closes too.
 
-What must match, or the host refuses the guest and names the differing keys:
+What must match, or the host refuses the guest and says which field differs in plain words:
 
-- the executable (`executable_sha256`),
-- `settings.toml` (`settings_sha256`),
-- the Xbox cache (`xbox_cache_fingerprint`),
-- the installed mods (`mods_fingerprint`),
-- the protocol version.
+- the build (`build_id`: the release version plus a digest of what the recompiled code is made of, `OPENSHAO_BUILD_ID` in
+  `CMakeLists.txt`: the audited XBE and `config/game.toml`; it does not depend on the executable file) ("a different OnlineShao build"),
+- the system (`platform`: `windows` or `linux`) ("Windows and Linux can't play each other yet": cross-platform determinism is
+  unproven, so it is refused),
+- the Xbox cache (`xbox_cache_fingerprint`) ("different game files (your game dump differs)"),
+- the installed mods (`mods_fingerprint`, always `off` online),
+- a non-default guest quantum (`guest_quantum`),
+- the protocol version (2; a different one reads as a different build).
+
+Neither the executable file nor `settings.toml` is compared: they differ between two players of one release. Each side logs
+these fields at start (`netplay: compatibility fields: ...`, no paths) so two players can compare logs.
+
+**Host rules.** The host's simulation-affecting settings travel in its ACCEPT (`lockstep::Accept::rules`) and the guest applies
+them in memory before frame 0; the guest's `settings.toml` is never written with them (`launcher.cpp` puts the player's own values
+back on every write, and re-applies the rules after an in-game settings change). Everything else in `settings.toml` is personal and
+is neither compared nor sent. `src/netplay/session_rules.h` is the one table, with a reason per key:
+
+| Key | Class | Why |
+| --- | --- | --- |
+| `enhancements.scorpion_unfiltered` | host rule | swaps Scorpion's voice clips, whose lengths drive dialogue and audio completion timing |
+| `enhancements.restore_dialogue` | host rule | restores cut dialogue: changes the dialogue queue, its timers and the scenes' length |
+| `enhancements.cinematic_bars` | host rule | unsure how far it reaches into the cutscene logic |
+| `enhancements.hold_camera_angle`, `camera_speed`, `smooth_camera_framing` | host rule | write the guest camera state |
+| `game.override_original` | host rule | decides whether the option cells below are overwritten at boot |
+| `game.versus_rounds`, `versus_time`, `camera_reverse` | host rule | guest option cells (0x4DF5D1, 0x4DF5D2, 0x4DF5D3 and 0x599848) |
+| `game.audio_output` | host rule | guest option cell 0x4DF5D0 and a call into guest code (0x1B1900) |
+| `game.music_volume`, `effects_volume`, `speech_volume`, `brightness` | personal | gain and display of the player's own output |
+| `renderer`, `display_mode`, `aspect_ratio`, `width`, `height`, `render_percent`, `fps_cap`, `anisotropic_filtering`, `vsync`, `bloom_effect` | personal | display and graphics |
+| `language`, `voice_language`, `[launcher]` (`language`, `check_updates`, `discord_presence`) | personal | text, voices, launcher |
+| `master_volume`, `show_fps`, `screenshot_notifications`, `show_online_status` | personal | gain and overlays |
+| `[controller]`, `[keyboard]`, `[mouse]` | personal | they decide what the local pad sends, and the pad sample is what travels |
+
+When a key was unsure, it is a host rule. Both sides start the state hash chain (`GameplayHash`) from the digest of the rules, so
+a copy that did not apply them diverges at the first comparison. The log line `netplay: determinism: ...` lists the rules the host
+sent or the guest applied (`*` marks a value that replaced the guest's own).
 
 The save folder (`saves_fingerprint`) is only warned about in the log, because unlocks may differ in a first test.
 
@@ -281,7 +311,7 @@ Exit codes of a session that cannot start, besides 60 for the other start failur
 Players behind the same router may find that the direct path fails (no hairpin); the relay then takes over.
 
 The room options also send a compatibility key (see below) before any room request, so a room only ever holds players of
-one build, settings and cache.
+one build, system and game files.
 
 ### Mods are off online
 
@@ -319,7 +349,7 @@ games to start together from boot, and nobody can join a game that is already ru
 waits for the second player, and hands the connection to the session that boots, so the boot does not search again. Early test.
 
 - **Server:** `play.undecuple.com:36100`, or `PSNR_SERVER` when it is set. Editable, kept in `online.toml` beside the
-  launcher settings (not in the settings file, which both players' compatibility keys hash).
+  launcher settings (not in the settings file).
 - **Input delay:** Auto (default) or 1 to 8. The host decides it. Auto uses the round trip measured while the match was made;
   today that is twice the round trip to the server, which stands in for the round trip between the players:
 
@@ -341,16 +371,16 @@ waits for the second player, and hands the connection to the session that boots,
 - **Desktop app:** started with `PSNR_SERVER`, `PSNR_TITLE` and `PSNR_ROOM` (the re-psn desktop app's Play), the launcher opens
   the Online page and joins that room. If the room is gone, the page says so.
 - **Errors** show on the page in plain words: the server cannot be reached, the room is gone or full, the other player has
-  a different version, settings or mods (ERROR 11), too many wrong codes, nobody joined in time. A relay that is needed
+  a different OnlineShao build, system (Windows/Linux) or game files (ERROR 11), too many wrong codes, nobody joined in time. A relay that is needed
   but missing is found only when the game starts (exit code 65); the status line shows "No relay" in advance.
 - **Status line:** connected, whether the server offers the relay, and the ping to the server. The direct or relay path is
   known only when the game starts, because the UDP handshake runs at boot.
 - **Mods:** one line, "Mods are turned off for online play.", shows when any mods are installed.
 
-The **compatibility key** is `osh-` and 16 hex digits of the digest of the values the handshake compares (the executable,
-the settings file, the Xbox cache, mods as `off`, and a non-default guest quantum), plus the protocol version, without the save
-folder. The server shows the key on its public status page, so it is a hash and carries nothing about the player. A different
-build, setting or cache gives a different key, so the server never puts such players in one room.
+The **compatibility key** is `osh-` and 16 hex digits of the digest of the values the handshake compares (the build, the system, the Xbox cache, mods as `off`, and a non-default guest quantum), plus
+the protocol version, without the save folder and without any setting. The server shows the key on its public status page, so it is
+a hash and carries nothing about the player. A different build, system or game files gives a different key, so the server never
+puts such players in one room. The server only says "incompatible", so the launcher names the three possible causes.
 
 ### Desync check
 
