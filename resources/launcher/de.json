@@ -179,7 +179,7 @@
     "online.error_server": "The server cannot be reached. Check the address and your connection.",
     "online.error_bad_server": "The server must be a name or address such as play.example.com:36100.",
     "online.error_room": "That room is gone or full.",
-    "online.error_incompatible": "The other player has a different version, settings or mods.",
+    "online.error_incompatible": "The other player has a different OnlineShao build, system (Windows/Linux) or game files.",
     "online.error_code": "No room has that code. Check it and try again.",
     "online.error_code_format": "A room code has 8 letters and digits.",
     "online.error_too_many_codes": "Too many wrong codes. Wait a minute and try again.",
