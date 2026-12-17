@@ -57,6 +57,7 @@ class PackageCheckTest(unittest.TestCase):
         (root / 'licenses/SDL.txt').write_text('Dependency license.')
         (root / 'resources').mkdir()
         (root / 'resources/readme.txt').write_text('Player instructions.')
+        (root / 'recomplauncher.json').write_text('{"format": 1}')
         linux, windows = root / 'OpenShao', root / 'OpenShao.exe'
         linux.write_bytes(b'\x7fELF-test')
         windows.write_bytes(b'MZ-test')
@@ -87,6 +88,58 @@ class PackageCheckTest(unittest.TestCase):
             output = self.make_packages(Path(folder))
             with tarfile.open(output / 'OpenShao-0.7.0-Linux-x64.tar.gz') as archive:
                 self.assertIn('OpenShao/OpenShao', archive.getnames())
+
+    def test_packages_hold_the_manifest_next_to_the_executable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = self.make_packages(Path(folder))
+            with tarfile.open(output / 'OpenShao-0.7.0-Linux-x64.tar.gz') as archive:
+                self.assertIn('OpenShao/recomplauncher.json', archive.getnames())
+            with zipfile.ZipFile(output / 'OpenShao-0.7.0-Windows-x64.zip') as archive:
+                self.assertIn('recomplauncher.json', archive.namelist())
+
+    def test_the_repository_manifest_is_packaged(self):
+        packaged = dict((name, source) for source, name in package_release.runtime_files(TOOLS.parent))
+        self.assertEqual(packaged['recomplauncher.json'], TOOLS.parent / 'recomplauncher.json')
+        self.assertTrue(packaged['recomplauncher.json'].is_file())
+
+
+class RecompLauncherManifestTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (TOOLS.parent / 'recomplauncher.json').read_text(encoding='utf-8')
+        cls.manifest = json.loads(cls.text)
+
+    def test_starts_with_the_schema_and_names_the_repository(self):
+        self.assertEqual(next(iter(self.manifest)), '$schema')
+        self.assertEqual(self.manifest['$schema'], 'https://recomplauncher.com/schema/recomplauncher.json')
+        self.assertEqual(self.manifest['format'], 1)
+        self.assertEqual(self.manifest['repo'], 'undecuple/OnlineShao')
+
+    def test_one_game_input_checks_default_xbe(self):
+        inputs = self.manifest['inputs']
+        self.assertEqual([item['id'] for item in inputs], ['game'])
+        game = inputs[0]
+        self.assertEqual(game.get('role', 'game'), 'game')
+        self.assertFalse(game.get('optional', False))
+        self.assertEqual(game['check']['file'], 'default.xbe')
+        self.assertNotIn('ids', game['check'], 'no ID that cannot be verified')
+        self.assertNotIn('dumps', game)
+        self.assertIn({'type': 'folder'}, game['formats'])
+        self.assertTrue(game['label'].startswith('Your own Mortal Kombat: Shaolin Monks Xbox game folder'))
+
+    def test_each_flag_and_its_value_are_one_argument(self):
+        start = self.manifest['start']
+        self.assertIn('OpenShao.exe', start['program'])
+        self.assertIn('OpenShao', start['program'])
+        self.assertIn('--game={input:game}', start['args'])
+        for argument in start['args']:
+            self.assertRegex(argument, r'^--[a-z-]+=.+$', 'a flag and its value in one argument')
+
+    def test_writes_only_under_the_data_folder(self):
+        self.assertEqual(self.manifest['saves'], ['{data}/saves'])
+        places = [item['path'] for place in self.manifest['folders'].values() for item in place]
+        places += [item['path'] for config in self.manifest['config'] for item in config['file']]
+        self.assertEqual(sorted(places), ['{data}/logs', '{data}/settings.toml'])
 
 
 class FetchDepsTest(unittest.TestCase):

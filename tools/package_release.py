@@ -13,6 +13,7 @@ NAME = 'OpenShao'
 
 def runtime_files(root):
     files = [(root / 'resources/readme.txt', 'readme.txt'),
+             (root / 'recomplauncher.json', 'recomplauncher.json'),
              (root / 'LICENSE', 'licenses/LICENSE.txt')]
     files.extend((path, path.relative_to(root).as_posix())
                  for path in (root / 'licenses').rglob('*')

@@ -1,7 +1,7 @@
 """Build the Linux and Windows release packages on this machine, in a container, and optionally upload them.
 
 The original default.xbe never leaves this machine: it is mounted read-only into the build container, and only the
-packages (executable, readme.txt, licenses/) and checksums.txt are uploaded. GitHub Actions only publishes.
+packages (executable, readme.txt, recomplauncher.json, licenses/) and checksums.txt are uploaded. GitHub Actions only publishes.
 
   python3 tools/release_local.py --xbe PATH                 # build and test both platforms into dist/<version>/
   python3 tools/release_local.py --publish vX.Y.Z            # upload dist/<version> to the existing draft release
@@ -37,7 +37,7 @@ WINDOWS_SYSTEM_DLLS = {
     'uxtheme', 'version', 'windowscodecs', 'winhttp', 'winmm', 'ws2_32', 'xaudio2_9', 'xinput1_4', 'dinput8',
     'cfgmgr32', 'ntdll', 'normaliz', 'iphlpapi', 'wininet', 'secur32', 'psapi', 'powrprof', 'mf', 'mfplat',
     'mfreadwrite', 'mfuuid', 'propsys', 'gameinput'}
-PACKAGE_MEMBERS = re.compile(r'^(OpenShao/)?(OpenShao(\.exe)?|readme\.txt|licenses/[^/]+\.(txt|md))$')
+PACKAGE_MEMBERS = re.compile(r'^(OpenShao/)?(OpenShao(\.exe)?|readme\.txt|recomplauncher\.json|licenses/[^/]+\.(txt|md))$')
 
 
 def run(command, **kwargs):

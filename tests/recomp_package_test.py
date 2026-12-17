@@ -25,6 +25,7 @@ class ReleasePackageTest(unittest.TestCase):
                 (root / name).write_text('Required release documentation.')
             (root / 'resources').mkdir()
             (root / 'resources/readme.txt').write_text('Player setup instructions.')
+            (root / 'recomplauncher.json').write_text('{"format": 1}')
             (root / 'licenses/SDK-MIT.txt').write_text('Required license.')
             (root / 'docs/CONTROLLERS.md').write_text('Controller instructions.')
             (root / 'docs/images').mkdir()
@@ -40,8 +41,9 @@ class ReleasePackageTest(unittest.TestCase):
             package = module.portable_package(root, exe, output, '0.1.0')
             with zipfile.ZipFile(package) as archive:
                 names = set(archive.namelist())
-                self.assertEqual(names, {'OpenShao.exe', 'readme.txt',
+                self.assertEqual(names, {'OpenShao.exe', 'readme.txt', 'recomplauncher.json',
                                          'licenses/LICENSE.txt', 'licenses/SDK-MIT.txt'})
+                self.assertEqual(archive.read('recomplauncher.json'), b'{"format": 1}')
                 self.assertEqual(archive.read('OpenShao.exe'), exe.read_bytes())
                 self.assertEqual(archive.read('readme.txt'), (root / 'resources/readme.txt').read_bytes())
                 self.assertEqual(archive.read('licenses/LICENSE.txt'), (root / 'LICENSE').read_bytes())
@@ -77,6 +79,7 @@ class ReleasePackageTest(unittest.TestCase):
             (root / 'README.md').write_text('Repository documentation.')
             (root / 'resources').mkdir()
             (root / 'resources/readme.txt').write_text('Player setup instructions.')
+            (root / 'recomplauncher.json').write_text('{"format": 1}')
             (root / 'licenses/SDK-MIT.txt').write_text('Required license.')
             exe = root / 'build/OpenShao'
             exe.parent.mkdir()
@@ -89,8 +92,9 @@ class ReleasePackageTest(unittest.TestCase):
             self.assertEqual(package.name, 'OpenShao-0.1.0-Linux-x64.tar.gz')
             with tarfile.open(package) as archive:
                 members = {member.name: member for member in archive.getmembers()}
-                self.assertEqual(set(members), {'OpenShao/OpenShao', 'OpenShao/readme.txt',
+                self.assertEqual(set(members), {'OpenShao/OpenShao', 'OpenShao/readme.txt', 'OpenShao/recomplauncher.json',
                                                 'OpenShao/licenses/LICENSE.txt', 'OpenShao/licenses/SDK-MIT.txt'})
+                self.assertEqual(members['OpenShao/recomplauncher.json'].mode, 0o644)
                 self.assertEqual(members['OpenShao/OpenShao'].mode, 0o755)
                 self.assertEqual(archive.extractfile('OpenShao/OpenShao').read(), exe.read_bytes())
                 self.assertEqual(archive.extractfile('OpenShao/readme.txt').read(),
