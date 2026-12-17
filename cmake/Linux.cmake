@@ -18,7 +18,7 @@ set(OPENSHAO_SHARED_SOURCES
     src/mouse_state.cpp src/raster_compat.cpp src/pipeline_precompile.cpp src/pipeline_room.cpp src/pipeline_assets.cpp src/ed_nexus.cpp src/ed_nexus_progress.cpp src/dialogue_restore.cpp src/pause_recomp.cpp src/versus_input.cpp src/strip_orientation.cpp src/strip_orientation_hooks.cpp src/survival5_recovery_hooks.cpp src/aspect_ratio.cpp src/aspect_hooks.cpp src/kontent_menu.cpp src/difficulty.cpp src/difficulty_progress.cpp src/save_pages.cpp src/save_pages_book.cpp src/audio_flags.cpp src/audio_options.cpp
     src/survival_mode.cpp src/fighter_selection.cpp src/survival_session.cpp src/survival_levels.cpp src/survival_unlock.cpp src/campaign_moves_database.cpp src/campaign_moves.cpp
     src/campaign_finishers.cpp src/fighter_proportions.cpp
-    src/netplay/recording.cpp src/netplay/state_hash.cpp src/netplay/state_dump.cpp src/netplay/session.cpp src/netplay/title_hooks.cpp src/netplay/input_script.cpp src/netplay/lockstep.cpp src/netplay/udp.cpp src/netplay/session_clock.cpp src/netplay/session_gpu.cpp src/netplay/server_turnstile.cpp src/netplay/guest_scheduler.cpp src/netplay/guest_run.cpp src/netplay/rendezvous.cpp src/netplay/online.cpp src/netplay/psnr/psnr.c
+    src/netplay/recording.cpp src/netplay/state_hash.cpp src/netplay/state_dump.cpp src/netplay/session.cpp src/netplay/title_hooks.cpp src/netplay/input_script.cpp src/netplay/lockstep.cpp src/netplay/udp.cpp src/netplay/session_clock.cpp src/netplay/session_gpu.cpp src/netplay/server_turnstile.cpp src/netplay/guest_scheduler.cpp src/netplay/guest_run.cpp src/netplay/rendezvous.cpp src/netplay/online.cpp src/netplay/status_text.cpp src/netplay/psnr/psnr.c
     src/language_pack.cpp src/language_archive.cpp src/language_credits.cpp src/virtual_file.cpp src/mods/runtime.cpp)
 
 # Vulkan: pinned headers and glslang HLSL; the loader is opened through SDL at run time.
@@ -100,6 +100,7 @@ openshao_linux_test(recomp_ed_nexus_sequence SOURCES tests/recomp_ed_nexus_seque
 openshao_linux_test(recomp_ed_nexus_hooks SOURCES tests/recomp_ed_nexus_hooks_test.cpp)
 openshao_linux_test(recomp_strip_orientation SOURCES tests/recomp_strip_orientation_test.cpp src/strip_orientation.cpp)
 openshao_linux_test(recomp_strip_hooks SOURCES tests/recomp_strip_hooks_test.cpp src/netplay/session_clock.cpp)
+openshao_linux_test(netplay_status SOURCES tests/netplay_status_test.cpp src/netplay/status_text.cpp)
 openshao_linux_test(recomp_portal SOURCES tests/recomp_portal_test.cpp)
 openshao_linux_test(recomp_portal_hooks SOURCES tests/recomp_portal_hooks_test.cpp)
 openshao_linux_test(recomp_survival5_recovery SOURCES tests/recomp_survival5_recovery_test.cpp)
