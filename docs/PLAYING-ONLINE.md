@@ -12,8 +12,9 @@ Online play is an **early test**: read [What it does not do yet](#what-it-does-n
   server, then starts the game for both players at the same moment:
   - **Quick play:** a random opponent.
   - **Play with a friend:** a private room with an 8-symbol code.
-- **Only matching installs meet.** The server matches you only with players who have the same OnlineShao release, the same
-  system (Windows or Linux) and the same game files. Your personal settings do not have to match.
+- **Quick play only matches identical copies.** The server matches you only with players who have the same OnlineShao release,
+  the same system (Windows or Linux) and the same game files. Your personal settings do not have to match. With a friend's
+  code you can choose to play even when your copies differ: see [When your games differ](#when-your-games-differ).
 - **Direct when it can be.** The two PCs connect to each other directly when their networks allow it. If they cannot, and the
   server offers a relay, the game data goes through the server instead.
 - **Input delay.** Your controller input takes effect a couple of frames later on both screens, so a slow packet does not
@@ -61,6 +62,8 @@ During an online game a small line sits in the bottom-right corner (the F9 FPS o
 - **ping:** the round trip to the other player, measured from the game's own input packets (not the server ping of the
   Online page). It reads "ping --" until the first answer arrives.
 - **delay:** the input delay in frames the host chose.
+- **unchecked:** only after you chose Play anyway with a friend whose copy differs from yours (see
+  [When your games differ](#when-your-games-differ)).
 
 Two warnings can be added in orange:
 
@@ -71,6 +74,32 @@ Two warnings can be added in orange:
 
 The line only reads the connection and draws on top of the picture; it cannot change the game or the sync. To hide it, set
 `show_online_status = false` in `settings.toml`. It never appears outside an online game.
+
+## When your games differ
+
+This only happens when you play with a friend's code. Quick play never matches strangers across differences, so it never asks.
+
+When you and your friend join by code, the launchers compare your copies. If they differ, both of you see what differs, in
+plain words, with two buttons:
+
+- **a different OnlineShao build** (another release),
+- **Windows and Linux** (different systems),
+- **different game files** (the game dumps differ).
+
+> Your games differ. Playing anyway may go out of sync, freeze or crash. If it goes out of sync, the status line shows the
+> frame. Both players must agree.
+
+- **Play anyway:** you accept the risk. The match starts only when **both** of you press it; after you do, the launcher shows
+  "Waiting for the other player..." until your friend answers.
+- **Cancel:** the match does not start. Your friend sees "The other player cancelled." If nobody answers in 60 seconds, the
+  other side sees "No answer from the other player."
+
+The risks are real. Different builds or game files can run different game logic, so the two screens drift apart (a desync),
+the game can freeze waiting for the other side, or it can crash. The in-game status line adds **unchecked** while you play like
+this, and shows "desync at frame F" if the games stop agreeing. The host's gameplay options still apply to both of you.
+
+One difference can never be played anyway: if the other player's OnlineShao speaks another protocol version, you see "The other
+player runs an OnlineShao version that can't connect to yours." Both of you need an up-to-date release.
 
 ## What it does not do yet
 
@@ -92,10 +121,10 @@ The line only reads the connection and draws on top of the picture; it cannot ch
   started from this roster has not been tested yet. Fighters still locked in your save show their unlock hint instead. If
   your save folders differ, the log warns that the Versus rosters may differ and the session may drift.
 - **What must match: same release, same system, same game files.** Your language, controls, mouse, window and graphics
-  options, volume, Discord and update settings are yours and may differ. If the other player has another OnlineShao release,
-  another system, or a game dump that differs from yours, the match is refused with "The other player has a different
-  OnlineShao build, system (Windows/Linux) or game files." Windows and Linux players cannot play each other yet: whether the
-  game stays in step across the two is not proven.
+  options, volume, Discord and update settings are yours and may differ. In Quick play, a player whose release, system or
+  game dump differs from yours is never matched with you. With a friend's code you get the choice described in
+  [When your games differ](#when-your-games-differ). Windows and Linux players cannot be sure to stay in step: it is not
+  proven.
 - **The host's gameplay options apply for the match.** The Enhancements and the original game options that change how the game
   plays (camera options, restored dialogue, Scorpion's unfiltered voice, cinematic bars, Versus rounds and time, camera
   reverse, audio output and the "override original options" switch) are the host's for the whole match, on both PCs. Your own
@@ -121,6 +150,9 @@ server by changing the Server field.
 | Too many wrong codes. | Wait a minute, then try again. |
 | That room is gone or full. | The host cancelled, or somebody else joined first. Ask for a new code. |
 | The other player has a different OnlineShao build, system (Windows/Linux) or game files. | Use the same OnlineShao release on the same system, with the same game files. Your settings do not matter. The log lists your build, system and game files fingerprint, so you can compare it with the other player's. |
+| Your games are not the same (Play anyway / Cancel) | Friend-code games only. Press **Cancel**, or install the same release and game files, or accept the risk with **Play anyway** (both players must). See [When your games differ](#when-your-games-differ). |
+| The other player runs an OnlineShao version that can't connect to yours. | Both players need a current OnlineShao release. This cannot be played anyway. |
+| The other player cancelled. / No answer from the other player. | Your friend pressed Cancel, or did not answer in 60 seconds. Try again. |
 | Nobody joined in time. | Try again, or use a room code with a friend. |
 | The relay is unavailable, and this connection needs it. | Your networks block a direct connection. Try a server with a relay. |
 

@@ -221,7 +221,8 @@ Each datagram repeats every input the peer has not confirmed (up to 32 frames), 
 A datagram goes out right after each new local frame and again every 16 ms while the game waits for the peer; nothing else is sent more often.
 A normal exit sends BYE and the other side closes too.
 
-What must match, or the host refuses the guest and says which field differs in plain words:
+What must match, or the players are told which field differs in plain words. A direct handshake (`--netplay-host`) and Quick play
+refuse a difference; a friend-code match lets both players choose to play anyway (below):
 
 - the build (`build_id`: the release version plus a digest of what the recompiled code is made of, `OPENSHAO_BUILD_ID` in
   `CMakeLists.txt`: the audited XBE and `config/game.toml`; it does not depend on the executable file) ("a different OnlineShao build"),
@@ -230,7 +231,36 @@ What must match, or the host refuses the guest and says which field differs in p
 - the Xbox cache (`xbox_cache_fingerprint`) ("different game files (your game dump differs)"),
 - the installed mods (`mods_fingerprint`, always `off` online),
 - a non-default guest quantum (`guest_quantum`),
-- the protocol version (2; a different one reads as a different build).
+- the protocol version (3). A different one never plays: the REJECT says "The other player runs an OnlineShao version that can't
+  connect to yours." Protocol 3 adds the MISMATCH, AGREE and DECLINE messages and the HELLO `stage` byte.
+
+**Friend-code matches may differ.** The launcher makes a host-by-code or join-by-code room without a compatibility key, so the
+server never refuses it (Quick play keeps sending the key, `online::ServerKeyFor`). Before the game starts, `Rendezvous::Negotiate`
+runs on the launcher's job thread over the peer's UDP path (direct with a punch, then the relay, as the boot handshake does):
+
+| Message | Type | Body |
+| --- | --- | --- |
+| HELLO | 1 | as before, plus a last byte `stage`: 0 the boot handshake (answered by ACCEPT), 1 this check (answered by MISMATCH) |
+| MISMATCH | 6 | `u8 count` (at most 16), then `count` strings: the differing keys, in the order build_id, platform, xbox_cache_fingerprint, guest_quantum, mods_fingerprint, others. Count 0: the copies agree |
+| AGREE | 7 | none |
+| DECLINE | 8 | none |
+
+- The guest sends HELLO (stage 1) every 250 ms. The host refuses another protocol or a mods fingerprint with REJECT (a hard
+  refusal), otherwise answers MISMATCH with the fields. Zero fields: both go on at once as "same".
+- With fields, both enter the launcher's `Mismatch` phase (the fields in words, the disclaimer, **Play anyway** and **Cancel**) and
+  send their choice: AGREE or DECLINE. The host also repeats its MISMATCH, so a lost one is repaired.
+- `lockstep::Agreement` is the state machine (pure, the caller passes the time): Waiting until both agreed (Go), one declined
+  (`LocalDeclined`/`PeerDeclined`, even a side that agreed first) or 60 s passed since the fields were known (`TimedOut`). A verdict
+  stays once reached. A side that reached Go or its own decline keeps answering for 1.5 s in case its last datagram was lost.
+- Only after Go does the match continue: the boot handshake then runs as always, and the host, told by `Match::unchecked`, answers
+  a HELLO with differing keys by ACCEPT (`HostOffer::allow_differences`; another protocol and mods are still refused). Stage 1 HELLOs left in the socket are
+  ignored by the boot handshake.
+- Such a session is **unchecked**: the log says `netplay: playing with differences: ...`, the status line adds `unchecked`, and the
+  desync check works as always (a desync shows the frame).
+
+**Test hooks (test only).** `OPENSHAO_TEST_BUILD_ID` and `OPENSHAO_TEST_PLATFORM` replace the build id and the system name in the
+compatibility keys, so two copies on one machine can look different. Never set them to play. The launcher test commands
+`online-agree` and `online-decline` press Play anyway and Cancel in the Mismatch phase.
 
 Neither the executable file nor `settings.toml` is compared: they differ between two players of one release. Each side logs
 these fields at start (`netplay: compatibility fields: ...`, no paths) so two players can compare logs.
@@ -365,7 +395,8 @@ waits for the second player, and hands the connection to the session that boots,
   does, create a public 2-player room and wait (the page shows "Searching for an opponent…" and a Cancel button). Two players who search
   at the same moment both make a room, so a waiting player looks again every 5 s and, if an older room is open, leaves
   its own and joins that one.
-- **Play with a friend:** *Host a private room* creates a 2-player room and makes it private; the page shows the 8-symbol code
+- **Play with a friend:** the room has no compatibility key, so differing copies are not refused by the server: they meet in the
+  peer check above (Checking, then Mismatch when they differ). *Host a private room* creates a 2-player room and makes it private; the page shows the 8-symbol code
   large, with a Copy button. *Join with a code* takes the code (lower case and spaces are accepted; `O`, `I` and `L` read as `0`,
   `1`, `1`). Four wrong codes in a minute stop the launcher from trying again, because the server closes the connection at five.
 - **Desktop app:** started with `PSNR_SERVER`, `PSNR_TITLE` and `PSNR_ROOM` (the re-psn desktop app's Play), the launcher opens
@@ -380,7 +411,8 @@ waits for the second player, and hands the connection to the session that boots,
 The **compatibility key** is `osh-` and 16 hex digits of the digest of the values the handshake compares (the build, the system, the Xbox cache, mods as `off`, and a non-default guest quantum), plus
 the protocol version, without the save folder and without any setting. The server shows the key on its public status page, so it is
 a hash and carries nothing about the player. A different build, system or game files gives a different key, so the server never
-puts such players in one room. The server only says "incompatible", so the launcher names the three possible causes.
+puts such Quick play players in one room. The server only says "incompatible", so the launcher names the three possible causes.
+Friend-code rooms send no key (see "Friend-code matches may differ").
 
 ### Desync check
 
