@@ -1179,6 +1179,11 @@ uint32_t OpenOnDisc(''')
             '}\n')
     # Netplay frame boundary: the next frame's input sample and scheduled state hashes.
     d3d = '#include "netplay/session.h"\n' + d3d
+    # Netplay: GPU results the title can see come at fixed points during a session (src/netplay/session_gpu.h).
+    d3d = '#include "netplay/session_gpu.h"\n' + d3d
+    d3d = replace_once(d3d, '        if (kRenderThread) g_backend = gpu::CreateThreadedBackend(std::move(g_backend));\n',
+        '        if (kRenderThread) g_backend = gpu::CreateThreadedBackend(std::move(g_backend));\n'
+        '        g_backend = openshao::netplay::session_gpu::Wrap(std::move(g_backend));\n')
     # The boundary runs guest code that can switch threads (audio callbacks, SwapBlank), so it leaves the D3D lock
     # first: a Block with the lock held would stop every thread that then draws. Outside a session it returns at once.
     d3d = replace_once(d3d, '    std::lock_guard<std::recursive_mutex> lock(g_lock);\n    g_presents++;',
