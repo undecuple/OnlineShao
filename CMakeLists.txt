@@ -464,7 +464,7 @@ target_include_directories(openshao_vulkan PRIVATE src "${OPENSHAO_RECOMP_SDK}/r
 target_compile_definitions(openshao_vulkan PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS VK_NO_PROTOTYPES IMGUI_IMPL_VULKAN_NO_PROTOTYPES VK_USE_PLATFORM_WIN32_KHR)
 target_compile_options(openshao_vulkan PRIVATE -fno-strict-aliasing -march=x86-64-v2)
 target_link_libraries(openshao_vulkan PRIVATE Vulkan::Headers glslang::glslang glslang::glslang-default-resource-limits tomlplusplus::tomlplusplus)
-target_sources(OpenShao PRIVATE src/windows_gpu_select.cpp)
+target_sources(OpenShao PRIVATE src/windows_gpu_select.cpp src/linux/gpu_null.cpp)
 target_link_libraries(OpenShao PRIVATE openshao_vulkan)
 add_executable(recomp_vulkan_window_test tests/recomp_vulkan_window_test.cpp src/linux/vk/vk_window.cpp
     "${OPENSHAO_RECOMP_SDK}/runtime/core/log.cpp")

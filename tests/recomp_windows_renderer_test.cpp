@@ -42,6 +42,7 @@ namespace openshao::launcher { const Settings& Current(){return settings;} }
 namespace gpu {
 std::unique_ptr<Backend> CreateD3D12Backend(){return std::make_unique<Probe>(false);}
 std::unique_ptr<Backend> CreateVulkanBackend(){return std::make_unique<Probe>(true);}
+std::unique_ptr<Backend> CreateNullBackend(){return std::make_unique<Probe>(false);}
 }
 
 int main(int argc,char** argv){

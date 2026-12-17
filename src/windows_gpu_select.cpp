@@ -3,6 +3,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <cstdlib>
+#include <cstring>
 #include <optional>
 #include "app/app.h"
 #include "core/log.h"
@@ -12,6 +14,7 @@
 
 namespace gpu {
 std::unique_ptr<Backend> CreateD3D12Backend();
+std::unique_ptr<Backend> CreateNullBackend();
 std::unique_ptr<Backend> CreateVulkanBackend();
 namespace {
 std::optional<bool> selected_vulkan;
@@ -54,6 +57,12 @@ private:
 };
 }
 std::unique_ptr<Backend> CreateBackend(){
+    // No picture, no GPU timing: for testing netplay without the real renderer (not a launcher choice).
+    const char* forced=std::getenv("OPENSHAO_RENDERER");
+    if(forced && std::strcmp(forced,"null")==0){
+        LOGR("gpu: selected null");
+        return CreateNullBackend();
+    }
     if(!selected_vulkan)selected_vulkan=openshao::launcher::Current().renderer=="vulkan";
     LOGR("gpu: selected %s",*selected_vulkan?"Vulkan":"Direct3D 12");
     if(*selected_vulkan)return std::make_unique<Fallback>(CreateVulkanBackend());
