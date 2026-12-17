@@ -238,7 +238,7 @@ def adapt_scheduler_threads(text, replace_once):
     text = replace_once(text, 'void SuspendPoint() {\n    Thread* t = Current();\n    if (!t || t->suspend.load() <= 0) return;\n',
         'void SuspendPoint() {\n    Thread* t = Current();\n    if (!t || t->suspend.load() <= 0) return;\n'
         f'    if (const uint32_t sid = {ga}ScheduledId()) {{\n'
-        f'        while (t->suspend.load() > 0 && {ga}Active()) {ga}Yield(sid);\n'
+        f'        while (t->suspend.load() > 0 && {ga}Active()) ({ga}Yield)(sid);\n'
         '        return;\n'
         '    }\n')
     text = replace_once(text, '    std::lock_guard<std::mutex> lock(DispatchLock());\n    SignalChanged();\n}\n',
@@ -337,7 +337,7 @@ def adapt_scheduler_delay(text, replace_once):
         '    SuspendPoint();\n    if (interval == 0) {\n        std::this_thread::yield();\n        return kSuccess;\n    }\n',
         f'    if (const uint32_t sid = {ga}ScheduledId()) {{\n'
         '        SuspendPoint();\n'
-        f'        if (interval == 0) {{ {ga}Yield(sid); return kSuccess; }}\n'
+        f'        if (interval == 0) {{ ({ga}Yield)(sid); return kSuccess; }}\n'
         f'        const uint64_t until = {ga}DeadlineV(interval);\n'
         f'        while ({ga}Active() && {ga}Now() < until) {{\n'
         f'            {ga}Block(sid, until);\n'
@@ -349,7 +349,7 @@ def adapt_scheduler_delay(text, replace_once):
     text = replace_once(text,
         'KERNEL_EXPORT(238, NtYieldExecution, 0) {\n    SuspendPoint();\n    std::this_thread::yield();\n',
         'KERNEL_EXPORT(238, NtYieldExecution, 0) {\n    SuspendPoint();\n'
-        f'    if (const uint32_t sid = {ga}ScheduledId()) {{ {ga}Yield(sid); return kSuccess; }}\n'
+        f'    if (const uint32_t sid = {ga}ScheduledId()) {{ ({ga}Yield)(sid); return kSuccess; }}\n'
         '    std::this_thread::yield();\n')
     return text
 
