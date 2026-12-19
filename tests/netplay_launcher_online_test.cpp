@@ -90,10 +90,20 @@ static void CompatKey() {
     std::snprintf(plain, sizeof(plain), "osh-%016llx", static_cast<unsigned long long>(lockstep::Digest(Base())));
     Check(key != plain, "the protocol version is folded in");
     Check(key.find("exe") == std::string::npos && key.find("cache") == std::string::npos, "no input value appears in the key");
-    // Quick play still puts the key on its room; a friend-code game (host or join by code) sends none, so the server never refuses it.
-    Check(online::ServerKeyFor(true, Base()) == key, "Quick play sends the compatibility key");
-    Check(online::ServerKeyFor(false, Base()).empty(), "a friend-code game sends no key to the server");
-    Check(online::ServerKeyFor(true, windows) != online::ServerKeyFor(true, Base()), "Quick play still tells the systems apart");
+    const auto pool = online::ServerKeyFor(true, Base());
+    Check(!pool.empty() && pool != key, "Quick play separates legacy clients that skip negotiation");
+    Check(online::ServerKeyFor(false, Base()).empty(), "private matches send no server key");
+    Check(online::ServerKeyFor(true, windows) == pool, "Windows and Linux can meet");
+    windows["build_id"] = "another build";
+    Check(online::ServerKeyFor(true, windows) == pool, "different builds can meet");
+    Check(online::QuickPlayCanAsk({"build_id", "platform"}) && online::QuickPlayCanAsk({"platform"}) &&
+          online::QuickPlayCanAsk({"build_id"}) && !online::QuickPlayCanAsk({}), "only known differences require consent");
+    for (const auto* name : {"xbox_cache_fingerprint", "mods_fingerprint", "guest_quantum", "versus_roster", "future"}) {
+        auto changed = Base();
+        changed[name] = "different";
+        Check(online::ServerKeyFor(true, changed) != pool, "other differences stay in separate pools");
+        Check(!online::QuickPlayCanAsk({"platform", name}), "unapproved differences cannot be waived");
+    }
 }
 
 static void Mods() {

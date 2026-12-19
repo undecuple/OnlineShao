@@ -157,9 +157,9 @@ void Handshake() {
         const bool guest_ok = udp::GuestHandshake("127.0.0.1", port, other, 10s, guest, guest_error);
         host_thread.join();
         Check(!host_ok && !guest_ok, "a different game is refused on both sides");
-        Check(guest_error.find("Windows and Linux can't play each other yet") != std::string::npos &&
+        Check(guest_error.find("different target systems") != std::string::npos &&
               guest_error.find("build") == std::string::npos, "the guest is told which field differs, in words");
-        Check(host_error.find("Windows and Linux can't play each other yet") != std::string::npos, "the host is told which field differs");
+        Check(host_error.find("different target systems") != std::string::npos, "the host is told which field differs");
     }
     {  // both chose Play anyway: the differences no longer refuse, another protocol still does
         auto other = hello;
@@ -168,6 +168,7 @@ void Handshake() {
         other.digest = lockstep::Digest(other.keys);
         auto allowed = offer;
         allowed.allow_differences = true;
+        allowed.approved_fields = {"build_id", "platform"};
         std::vector<uint8_t> reply;
         udp::Link link;
         std::string error;
@@ -186,6 +187,14 @@ void Handshake() {
         bytes = lockstep::EncodeHello(same);
         Check(udp::HostAnswer(bytes.data(), bytes.size(), allowed, keys, reply, link, error) == udp::Reply::Accepted && link.differences.empty(),
               "identical copies leave no differences");
+        for (const auto* key : {"xbox_cache_fingerprint", "guest_quantum", "versus_roster"}) {
+            auto changed = other;
+            changed.keys[key] = "all";
+            changed.digest = lockstep::Digest(changed.keys);
+            bytes = lockstep::EncodeHello(changed);
+            Check(udp::HostAnswer(bytes.data(), bytes.size(), allowed, keys, reply, link, error) == udp::Reply::Rejected,
+                  "agreement does not cover additional changes at boot");
+        }
         auto future = other;
         future.protocol = lockstep::kProtocol + 1;
         bytes = lockstep::EncodeHello(future);

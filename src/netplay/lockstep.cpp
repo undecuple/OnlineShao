@@ -248,7 +248,7 @@ std::string Differing(const Keys& mine, const Keys& theirs) {
 }
 static std::string DescribeDifference(const std::string& key) {
     if (key == "build_id") return "a different OnlineShao build";
-    if (key == "platform") return "Windows and Linux can't play each other yet";
+    if (key == "platform") return "different target systems";
     if (key == "xbox_cache_fingerprint") return "different game files (your game dump differs)";
     if (key == "guest_quantum") return "a different timing setup (the guest quantum)";
     if (key == "mods_fingerprint") return "mods, which are off for online play";
@@ -280,7 +280,7 @@ std::vector<std::string> DifferingFields(const Keys& mine, const Hello& theirs) 
 }
 std::string Words(const std::string& field) {
     if (field == "build_id") return "a different OnlineShao build";
-    if (field == "platform") return "Windows and Linux";
+    if (field == "platform") return "different target systems";
     if (field == "xbox_cache_fingerprint") return "different game files";
     if (field == "guest_quantum") return "a different timing setup";
     if (field == "mods_fingerprint") return "mods";

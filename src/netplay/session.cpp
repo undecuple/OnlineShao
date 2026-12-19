@@ -84,7 +84,7 @@ struct State {
     uint64_t long_waits = 0;  // frame waits that passed 250 ms
     uint32_t desync_frame = 0;  // first frame whose hashes differed; 0 for none
     bool unlock_fighters = false;
-    bool unchecked = false;     // a friend-code match whose copies differ, and both players chose Play anyway (AdoptMatch)
+    bool unchecked = false;     // a launcher match whose copies differ, and both players chose Play anyway (AdoptMatch)
     std::vector<std::string> differences;  // the differing keys of that match
     // --rng-log pause probe: the last values of 0x5892AC and 0x6C03D4 written to the log (~0 before the first line).
     uint32_t pause_seen = ~0u;
@@ -356,6 +356,7 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
         offer.delay = uint8_t(std::clamp(delay, lockstep::kMinDelay, lockstep::kMaxDelay));
         offer.saves = saves;
         offer.allow_differences = s.unchecked;  // both players chose Play anyway in the launcher
+        offer.approved_fields = s.differences;
         if (g_rule_hooks.collect) offer.rules = g_rule_hooks.collect();
     } else {
         hello.keys = keys;

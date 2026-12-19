@@ -49,9 +49,9 @@ struct Match {
     rendezvous::Config server;  // enabled; the room is the one in `rendezvous`
     bool host = false;          // the role: the room's creator is the host (player 1)
     unsigned delay = 0;         // 1 to 8, or 0 for auto
-    // A friend-code match whose copies differ and both players chose Play anyway (Rendezvous::Negotiate): the session is
-    // "unchecked". `differences` are the differing keys, for the log; the host then accepts the joining copy's different keys.
     bool unlock_fighters = false;
+    // A launcher match whose copies differ and both players chose Play anyway (Rendezvous::Negotiate): the session is
+    // "unchecked". `differences` are the differing keys, for the log; the host then accepts the joining copy's different keys.
     bool unchecked = false;
     std::vector<std::string> differences;
 };
@@ -59,9 +59,9 @@ struct Match {
 // before Start; the CLI's own --netplay-* settings are replaced.
 void AdoptMatch(Match match);
 // The values both players compare in an online session: build_id (version and build digest), platform (windows or linux), the
-// game files fingerprint (xbox_cache_fingerprint), mods_fingerprint ("off") and a non-default guest_quantum. No settings and no
+// game files fingerprint (xbox_cache_fingerprint), mods_fingerprint ("off") and optional guest_quantum and versus_roster. No settings and no
 // executable hash: personal settings may differ and the host's rules travel in ACCEPT. The compatibility key the launcher sends
-// to the server is made from these (online::CompatKey). Logs the fields (digests and names, no paths).
+// to the server is made from these (online::ServerKeyFor). Logs the fields (digests and names, no paths).
 lockstep::Keys CompatibilityKeys(bool unlock_fighters = false);
 // The game's settings, reached through two hooks so that this code does not depend on the launcher (host.cpp registers them
 // before Start). `collect`: this player's simulation-affecting settings, the host rules it sends (session_rules.h). `apply`: the
