@@ -33,10 +33,15 @@ unsigned AutoDelay(int round_trip_ms);
 // the protocol version. The server lists the key on its public status page, so it is a hash and nothing else: no path, no name,
 // no address, nothing about the player. 20 characters, all printable ASCII, so the server accepts it.
 std::string CompatKey(const lockstep::Keys& keys);
-// The key the matchmaking of one kind of game puts on its room at the server: CompatKey(keys) for Quick play, so strangers are never
-// matched across differences, and an empty string for a friend-code game (host or join by code), which is keyless at the server and
-// compares its copies in the peer check instead (Rendezvous::Negotiate). An empty key means "send none" (MatchRequest::compat_key).
+// Quick play groups builds and platforms that can negotiate. Private rooms send no server key.
+// Both paths compare the full keys before boot.
 std::string ServerKeyFor(bool quick_play, const lockstep::Keys& keys);
+
+inline bool QuickPlayCanAsk(const std::vector<std::string>& fields) {
+    for (const auto& field : fields)
+        if (field != "build_id" && field != "platform") return false;
+    return !fields.empty();
+}
 
 // A room as SEARCH_ROOMS lists it.
 struct RoomEntry {

@@ -43,7 +43,13 @@ std::string CompatKey(const lockstep::Keys& keys) {
 }
 
 std::string ServerKeyFor(bool quick_play, const lockstep::Keys& keys) {
-    return quick_play ? CompatKey(keys) : std::string();
+    if (!quick_play) return {};
+    auto pool = keys;
+    pool.erase("platform");
+    pool.erase("build_id");
+    // Older Quick play clients skip negotiation. Keep them out of this pool.
+    pool["quick_check"] = "1";
+    return CompatKey(pool);
 }
 
 QuickPlayChoice DecideQuickPlay(const std::vector<RoomEntry>& rooms, const std::function<JoinOutcome(uint64_t)>& try_join) {

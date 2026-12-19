@@ -93,9 +93,7 @@ bool Job::Take(netplay::session::Match& match) {
 }
 
 void Job::Run() {
-    // The compared values hash the game files, so they are made here and not on the interface thread. Quick play puts their key on
-    // its room at the server (strangers are never matched across differences); a friend-code game sends none and compares the two
-    // copies with each other once the room is made (Negotiate).
+    // Hash game files off the UI thread. The room filter is narrower than the full peer check.
     const auto keys = netplay::session::CompatibilityKeys(unlock_fighters_);
     const bool quick = request_.mode == rdv::MatchMode::Quick;
     request_.compat_key = netplay::online::ServerKeyFor(quick, keys);
@@ -131,18 +129,23 @@ void Job::Run() {
     }
     bool unchecked = false;
     std::vector<std::string> fields;
-    if (!quick) {
+    {
         {
             std::lock_guard guard(lock_);
             status_.phase = Phase::Checking;
         }
         rdv::NegotiateHooks check;
         check.cancelled = [this] { return cancel_.load(); };
-        check.differences = [this](const std::vector<std::string>& found) {
+        check.differences = [this, quick](const std::vector<std::string>& found) {
             std::lock_guard guard(lock_);
             if (std::find(found.begin(), found.end(), "versus_roster") != found.end()) {
                 choice_.store(-1);
                 status_.detail = netplay::lockstep::kRosterMismatch;
+                return;
+            }
+            if (quick && !netplay::online::QuickPlayCanAsk(found)) {
+                choice_.store(-1);
+                status_.error = rdv::MatchError::Incompatible;
                 return;
             }
             status_.fields = found;
@@ -153,7 +156,7 @@ void Job::Run() {
         rdv::Negotiation negotiation;
         const bool go = rendezvous->Negotiate(config_, result.host, keys, check, negotiation);
         std::lock_guard guard(lock_);
-        if (status_.detail == netplay::lockstep::kRosterMismatch) {
+        if (status_.detail == netplay::lockstep::kRosterMismatch || status_.error == rdv::MatchError::Incompatible) {
             status_.phase = Phase::Failed;
             return;
         }

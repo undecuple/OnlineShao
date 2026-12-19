@@ -268,7 +268,7 @@ void Compatibility_() {
     // One field at a time: the reason says it in plain words and names nothing else.
     const struct { const char* key; const char* value; const char* words; } fields[] = {
         {"build_id", "0.6.0-online.2+abc", "a different OnlineShao build"},
-        {"platform", "windows", "Windows and Linux can't play each other yet"},
+        {"platform", "windows", "different target systems"},
         {"xbox_cache_fingerprint", "other cache", "different game files (your game dump differs)"},
         {"guest_quantum", "T4", "guest quantum"},
     };
@@ -288,7 +288,7 @@ void Compatibility_() {
     Packet p;
     Check(Parses(EncodeHello(guest), p, 0), "the mismatching HELLO still encodes");
     const auto reason = Compatibility(host, p.hello);
-    Check(reason == "Windows and Linux can't play each other yet; different game files (your game dump differs)",
+    Check(reason == "different target systems; different game files (your game dump differs)",
           "two differing fields are both named, system first");
     Check(reason.find("settings") == std::string::npos && reason.find("mods") == std::string::npos, "the reason does not blame settings or mods");
     Check(Differing(host, guest.keys) == "platform, xbox_cache_fingerprint", "differing keys are sorted");
@@ -307,7 +307,7 @@ void Compatibility_() {
     Check(std::string(kProtocolRefusal) == "The other player runs an OnlineShao version that can't connect to yours.", "the refusal's words");
     Check(kProtocol == 3, "the protocol with the MISMATCH, AGREE and DECLINE messages is 3");
     Reject reject{Compatibility(host, p.hello)};
-    Check(Parses(EncodeReject(reject), p, 0) && p.reject.reason.find("Windows and Linux") != std::string::npos, "the REJECT carries the words");
+    Check(Parses(EncodeReject(reject), p, 0) && p.reject.reason.find("different target systems") != std::string::npos, "the REJECT carries the words");
 }
 
 void Hashes() {
@@ -362,7 +362,7 @@ void MismatchFields() {
     guest.digest = Digest(guest.keys);
     const auto fields = DifferingFields(host, guest);
     Check(fields == std::vector<std::string>({"build_id", "platform", "xbox_cache_fingerprint"}), "the differing fields come in a fixed order");
-    Check(WordsList(fields) == "a different OnlineShao build; Windows and Linux; different game files", "the fields in plain words");
+    Check(WordsList(fields) == "a different OnlineShao build; different target systems; different game files", "the fields in plain words");
     guest.keys.erase("platform");
     guest.keys["zzz_new"] = "1";
     guest.digest = Digest(guest.keys);

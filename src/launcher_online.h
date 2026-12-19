@@ -30,7 +30,7 @@ struct DesktopLink {
 };
 DesktopLink LinkFromEnvironment();
 
-// Checking: a friend-code room is made and the two copies compare themselves. Mismatch: they differ, and this player chooses Play
+// Checking: a room is made and the two copies compare themselves. Mismatch: they differ, and this player chooses Play
 // anyway or Cancel (Job::Agree, Job::Decline).
 enum class Phase { Idle, Connecting, Searching, Waiting, Checking, Mismatch, Ready, Failed, Cancelled };
 struct Status {

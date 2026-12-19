@@ -52,9 +52,14 @@ struct Link {
     lockstep::Keys rules;             // the host's simulation-affecting settings (session_rules.h); the guest applies them
     std::vector<std::string> differences;  // host side: the keys the joining copy differs in, when HostOffer::allow_differences took it anyway
 };
-// allow_differences: both players already chose Play anyway (the launcher's friend-code check), so a HELLO whose keys differ is
-// accepted and its differing keys are left in Link::differences. A HELLO of another protocol, or with mods, is still refused.
-struct HostOffer { uint32_t session = 0, seed = 0; uint8_t delay = 2; std::string saves; lockstep::Keys rules; bool allow_differences = false; };
+struct HostOffer {
+    uint32_t session = 0, seed = 0;
+    uint8_t delay = 2;
+    std::string saves;
+    lockstep::Keys rules;
+    bool allow_differences = false;
+    std::vector<std::string> approved_fields;  // Only differences shown to both players may pass at boot.
+};
 // How a datagram of the handshake was read.
 enum class Reply { Ignored, Accepted, Rejected };
 // The host's answer to one datagram: Accepted fills `out` (but not socket or peer) and `reply` with the ACCEPT; Rejected

@@ -221,21 +221,21 @@ Each datagram repeats every input the peer has not confirmed (up to 32 frames), 
 A datagram goes out right after each new local frame and again every 16 ms while the game waits for the peer; nothing else is sent more often.
 A normal exit sends BYE and the other side closes too.
 
-What must match, or the players are told which field differs in plain words. A direct handshake (`--netplay-host`) and Quick play
-refuse a difference; a friend-code match lets both players choose to play anyway (below):
+Direct handshakes require identical keys. Quick play allows both players to approve build and platform differences.
+Private rooms also allow game file and timing differences. Both paths compare these fields before launch.
 
 - the build (`build_id`: the release version plus a digest of what the recompiled code is made of, `OPENSHAO_BUILD_ID` in
   `CMakeLists.txt`: the audited XBE and `config/game.toml`; it does not depend on the executable file) ("a different OnlineShao build"),
-- the system (`platform`: `windows` or `linux`) ("Windows and Linux can't play each other yet": cross-platform determinism is
-  unproven, so it is refused),
+- the platform identifier (`platform`, normally `windows` or `linux`), which describes the executable,
+- the Versus roster (`versus_roster=all` only when enabled, never waivable),
 - the Xbox cache (`xbox_cache_fingerprint`) ("different game files (your game dump differs)"),
 - the installed mods (`mods_fingerprint`, always `off` online),
 - a non-default guest quantum (`guest_quantum`),
 - the protocol version (3). A different one never plays: the REJECT says "The other player runs an OnlineShao version that can't
   connect to yours." Protocol 3 adds the MISMATCH, AGREE and DECLINE messages and the HELLO `stage` byte.
 
-**Friend-code matches may differ.** The launcher makes a host-by-code or join-by-code room without a compatibility key, so the
-server never refuses it (Quick play keeps sending the key, `online::ServerKeyFor`). Before the game starts, `Rendezvous::Negotiate`
+**Launcher peer check.** Private rooms send no server key. Quick play uses a filtered key. Both run the full peer
+comparison before boot. `Rendezvous::Negotiate`
 runs on the launcher's job thread over the peer's UDP path (direct with a punch, then the relay, as the boot handshake does):
 
 | Message | Type | Body |
@@ -245,7 +245,7 @@ runs on the launcher's job thread over the peer's UDP path (direct with a punch,
 | AGREE | 7 | none |
 | DECLINE | 8 | none |
 
-- The guest sends HELLO (stage 1) every 250 ms. The host refuses another protocol or a mods fingerprint with REJECT (a hard
+- The guest sends HELLO (stage 1) every 250 ms. The host refuses another protocol, enabled mods or a different roster setting with REJECT (a hard
   refusal), otherwise answers MISMATCH with the fields. Zero fields: both go on at once as "same".
 - With fields, both enter the launcher's `Mismatch` phase (the fields in words, the disclaimer, **Play anyway** and **Cancel**) and
   send their choice: AGREE or DECLINE. The host also repeats its MISMATCH, so a lost one is repaired.
@@ -253,7 +253,7 @@ runs on the launcher's job thread over the peer's UDP path (direct with a punch,
   (`LocalDeclined`/`PeerDeclined`, even a side that agreed first) or 60 s passed since the fields were known (`TimedOut`). A verdict
   stays once reached. A side that reached Go or its own decline keeps answering for 1.5 s in case its last datagram was lost.
 - Only after Go does the match continue: the boot handshake then runs as always, and the host, told by `Match::unchecked`, answers
-  a HELLO with differing keys by ACCEPT (`HostOffer::allow_differences`; another protocol and mods are still refused). Stage 1 HELLOs left in the socket are
+  a HELLO with differing keys by ACCEPT (`HostOffer::allow_differences`; additional differing fields, another protocol, roster changes and mods are refused). Stage 1 HELLOs left in the socket are
   ignored by the boot handshake.
 - Such a session is **unchecked**: the log says `netplay: playing with differences: ...`, the status line adds `unchecked`, and the
   desync check works as always (a desync shows the frame).
@@ -408,11 +408,10 @@ waits for the second player, and hands the connection to the session that boots,
   known only when the game starts, because the UDP handshake runs at boot.
 - **Mods:** one line, "Mods are turned off for online play.", shows when any mods are installed.
 
-The **compatibility key** is `osh-` and 16 hex digits of the digest of the values the handshake compares (the build, the system, the Xbox cache, mods as `off`, and a non-default guest quantum), plus
-the protocol version, without the save folder and without any setting. The server shows the key on its public status page, so it is
-a hash and carries nothing about the player. A different build, system or game files gives a different key, so the server never
-puts such Quick play players in one room. The server only says "incompatible", so the launcher names the three possible causes.
-Friend-code rooms send no key (see "Friend-code matches may differ").
+The **Quick play key** hashes the protocol and all compatibility fields except build and platform. A
+`quick_check=1` marker keeps older clients that skip negotiation in their own pool. The full comparison still uses
+the original fields. Command-line rooms retain the strict key.
+Friend-code rooms send no key.
 
 ### Desync check
 

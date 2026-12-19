@@ -98,7 +98,7 @@ struct MatchRequest {
     MatchMode mode = MatchMode::Quick;  // Host makes a private room; Join takes a code or a room number
     std::string code;                   // Join: the 8 symbols from online::NormalizeCode
     uint64_t room = 0;                  // Join without a code: a room number (the desktop app's link)
-    std::string compat_key;             // online::CompatKey, sent with SET_COMPAT_KEY before any room request
+    std::string compat_key;             // online::ServerKeyFor, sent with SET_COMPAT_KEY before any room request
 };
 enum class MatchPhase { Connecting, Searching, Waiting };
 struct MatchHooks {
@@ -118,8 +118,8 @@ enum class MatchError {
     Incompatible,  // another build, system or game files (ERROR 11)
     NoKeys,        // the server does not know compatibility keys, so players could not be told apart
     Protocol,      // the other player's OnlineShao speaks another protocol: such players never play
-    PeerDeclined,  // friend-code copies differ and the other player chose Cancel
-    NoAnswer,      // friend-code copies differ and the other player did not answer in time
+    PeerDeclined,  // the copies differ and the other player chose Cancel
+    NoAnswer,      // the copies differ and the other player did not answer in time
     Timeout,       // nobody came
     Other,
 };
@@ -131,7 +131,7 @@ struct MatchResult {
     std::string detail;     // for the log
 };
 
-// The check of a friend-code match before the game starts (Rendezvous::Negotiate): the two copies compare their compatibility keys
+// The check of a launcher match before the game starts (Rendezvous::Negotiate): the two copies compare their compatibility keys
 // over the peer's path (HELLO at stage kStageCheck, answered by MISMATCH) and, when they differ, both choose Play anyway (AGREE)
 // or Cancel (DECLINE); see docs/NETPLAY.md.
 enum class Negotiated {
@@ -169,7 +169,7 @@ public:
     // handshake, and a thread keeps the connection alive until Run starts. On failure everything is closed.
     bool Match(const Config& config, const MatchRequest& request, const MatchHooks& hooks, MatchResult& result);
     bool Matched() const { return matched_; }
-    // After a successful Match of a friend-code room (no compatibility key on the server): compares the two copies with the other
+    // After a successful Match of a launcher room: compares the two copies with the other
     // player over the UDP path (direct, then the relay) and, when they differ, waits for both players' choice (`hooks.choice`).
     // Blocks, on the thread that called Match. True for Same and Agreed; the keepalive runs again when it returns.
     bool Negotiate(const Config& config, bool host, const lockstep::Keys& keys, const NegotiateHooks& hooks, Negotiation& out);

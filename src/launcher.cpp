@@ -941,7 +941,7 @@ void OnlinePage(Session& s, const Canvas& c, float W, float H) {
         const char* join = T("online.join");
         if (Button("Join##online", c, 400, 500, 400 + ButtonWidth(c, join, 180), 542, join, false) || entered) s.JoinFromCode();
     } else if (status.phase == lobby::Phase::Mismatch) {
-        // A friend-code game whose copies differ: the differences, the disclaimer, and the choice. The match goes on only when both
+        // A game whose copies differ: the differences, the disclaimer, and the choice. The match goes on only when both
         // players chose Play anyway; after this player did, it waits for the other.
         c.Text(Weight::SemiBold, 22, left, 322, Rgb(color::Warning), T("online.mismatch_title"));
         const std::string differ = F("online.mismatch_differ", {{"differences", status.words}});
