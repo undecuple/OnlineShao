@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -18,15 +19,23 @@ inline constexpr size_t kCodeLength = 8;
 // false (and `code` empty) for any other length or symbol.
 bool NormalizeCode(const std::string& text, std::string& code);
 
-// Input delay from the round trip to the other player, in milliseconds:
-//
-//   under  40 ms  1 frame
-//   under  80 ms  2 frames
-//   under 130 ms  3 frames
-//   130 ms or more 4 frames
-//
-// A round trip that is unknown (negative) gives 2, the session's default. The host decides and sends it in its ACCEPT.
-unsigned AutoDelay(int round_trip_ms);
+// The host selects one delay for the match. Unknown latency keeps the two-frame fallback.
+unsigned AutoDelay(int round_trip_ms, int jitter_ms = 0);
+
+class PeerTiming {
+public:
+    static constexpr unsigned Count = 5;
+    static constexpr int WindowMs = 800;
+    // Milliseconds since the first valid peer HELLO. Each slot can be answered only once.
+    int Next(int elapsed);
+    void Reply(unsigned slot, int elapsed);
+    bool Done(int elapsed) const;
+    unsigned Delay(int fallback_ms) const;
+private:
+    std::array<int, Count> sent{}, samples{};
+    unsigned issued = 0, received = 0;
+    int next_send = 0;
+};
 
 // The compatibility key a player sends to the re-psn server (psnr_set_compat_key): "osh-" and the 16 hex digits of the digest of
 // `keys` (what both players compare in the handshake: the build, the settings, the cache and the mods, with mods off online) and

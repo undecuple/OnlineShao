@@ -1,6 +1,8 @@
 #include "netplay/online.h"
+#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
+#include <cstdlib>
 
 namespace openshao::netplay::online {
 namespace {
@@ -26,12 +28,41 @@ bool NormalizeCode(const std::string& text, std::string& code) {
     return true;
 }
 
-unsigned AutoDelay(int round_trip_ms) {
+unsigned AutoDelay(int round_trip_ms, int jitter_ms) {
     if (round_trip_ms < 0) return 2;
-    if (round_trip_ms < 40) return 1;
-    if (round_trip_ms < 80) return 2;
-    if (round_trip_ms < 130) return 3;
-    return 4;
+    const int budget = std::min(round_trip_ms, 1000) + std::clamp(jitter_ms, 0, 1000);
+    constexpr int boundaries[] = {20, 40, 60, 80, 110, 140, 170};
+    unsigned frames = 1;
+    for (int boundary : boundaries) frames += budget >= boundary;
+    return frames;
+}
+
+int PeerTiming::Next(int elapsed) {
+    if (issued == Count || Done(elapsed) || elapsed < next_send) return -1;
+    next_send = elapsed + 60;
+    sent[issued] = elapsed;
+    return int(issued++);
+}
+
+void PeerTiming::Reply(unsigned slot, int elapsed) {
+    if (slot >= issued || sent[slot] < 0 || elapsed < sent[slot] || Done(elapsed)) return;
+    samples[received++] = elapsed - sent[slot];
+    sent[slot] = -1;
+}
+
+bool PeerTiming::Done(int elapsed) const {
+    return received == Count || elapsed >= WindowMs;
+}
+
+unsigned PeerTiming::Delay(int fallback_ms) const {
+    if (!received) return AutoDelay(fallback_ms);
+    auto sorted = samples;
+    std::sort(sorted.begin(), sorted.begin() + received);
+    const int median = sorted[received / 2];
+    // Median absolute deviation keeps one delayed datagram from dominating the estimate.
+    for (unsigned i = 0; i < received; ++i) sorted[i] = std::abs(sorted[i] - median);
+    std::sort(sorted.begin(), sorted.begin() + received);
+    return AutoDelay(median, sorted[received / 2]);
 }
 
 std::string CompatKey(const lockstep::Keys& keys) {

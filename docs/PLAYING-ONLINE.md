@@ -17,7 +17,7 @@ Online play is an **early test**: read [What it does not do yet](#what-it-does-n
 - **Direct when it can be.** The two PCs connect to each other directly when their networks allow it. If they cannot, and the
   server offers a relay, the game data goes through the server instead.
 - **Input delay.** Your controller input takes effect a couple of frames later on both screens, so a slow packet does not
-  stop the game. Auto picks the delay from your ping to the server; you can also set 1 to 8 frames yourself.
+  stop the game. Auto measures the connection between players. Choose **Advanced** to set 1 to 8 frames manually.
 - **Desync check.** The two games compare a checksum of the game state every second. If they ever differ, the log says so.
 
 ## How to play

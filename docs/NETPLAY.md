@@ -380,17 +380,12 @@ waits for the second player, and hands the connection to the session that boots,
 
 - **Server:** `play.undecuple.com:36100`, or `PSNR_SERVER` when it is set. Editable, kept in `online.toml` beside the
   launcher settings (not in the settings file).
-- **Input delay:** Auto (default) or 1 to 8. The host decides it. Auto uses the round trip measured while the match was made;
-  today that is twice the round trip to the server, which stands in for the round trip between the players:
-
-  | Round trip | Delay |
-  | --- | --- |
-  | under 40 ms | 1 frame |
-  | under 80 ms | 2 frames |
-  | under 130 ms | 3 frames |
-  | 130 ms or more | 4 frames |
-
-  An unknown round trip gives 2.
+- **Input delay:** Auto by default. Advanced exposes manual values from 1 to 8. The host sends the chosen delay in ACCEPT.
+  On the first valid check HELLO, an Auto host sends the first of five six-byte probes and immediately answers the HELLO.
+  The remaining probes run during negotiation or its existing linger, spaced at least 60 ms apart.
+  Each contains `OSD1`, a question mark and a slot byte (0–4). The guest echoes it with an exclamation mark over the same
+  path. An identical guest that saw a probe stays to echo for up to 800 ms. After all replies or 800 ms, add the median RTT and median absolute deviation. Starting at one frame, add a frame
+  at 20, 40, 60, 80, 110, 140 and 170 ms. With no replies, use twice the server RTT or two frames if unknown.
 - **Quick play:** connect, set the compatibility key, search the public rooms, and join the oldest one that accepts. If none
   does, create a public 2-player room and wait (the page shows "Searching for an opponent…" and a Cancel button). Two players who search
   at the same moment both make a room, so a waiting player looks again every 5 s and, if an older room is open, leaves

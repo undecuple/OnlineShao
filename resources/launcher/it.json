@@ -154,6 +154,7 @@
     "online.server": "Server",
     "online.server_reset": "Reset",
     "online.delay": "Input delay",
+    "online.advanced": "Advanced",
     "online.delay_auto": "Auto",
     "online.unlock_fighters": "Unlock all characters this session",
     "online.error_roster": "Both players must use the same Unlock all characters setting.",

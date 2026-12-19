@@ -515,6 +515,10 @@ bool Rendezvous::NegotiateRun(const Config& config, bool host, const lockstep::K
     int peer_choice = 0;  // what the other side said, whether or not we knew the fields yet: 1 agree, -1 decline
     Negotiated final_result = Negotiated::Failed;
     auto linger_until = start;
+    bool measuring = false, echoing = false;
+    auto probe_start = start;
+    timing_ = {};
+    const auto elapsed = [&] { return int(std::chrono::duration_cast<milliseconds>(Clock::now() - probe_start).count()); };
     std::vector<uint8_t> buffer(2048);
 
     // Where a message goes: back the way the last datagram of the peer came; before that (the guest's first HELLOs) direct, with a
@@ -558,6 +562,14 @@ bool Rendezvous::NegotiateRun(const Config& config, bool host, const lockstep::K
                 return false;
             }
         }
+        if (measuring) {
+            const int ms = elapsed();
+            if (timing_.Done(ms)) {
+                measuring = false;
+            } else if (const int slot = timing_.Next(ms); slot >= 0) {
+                send({'O', 'S', 'D', '1', '?', uint8_t(slot)});
+            }
+        }
         if (!known && now >= first_deadline) {
             out.result = Negotiated::TimedOut;
             out.detail = host ? "the other player's copy did not report within the wait" : "the host did not answer the check within the wait";
@@ -594,7 +606,7 @@ bool Rendezvous::NegotiateRun(const Config& config, bool host, const lockstep::K
             }
             if (!reply_known && peer_.endpoint.ip && direct && !punch_bytes.empty()) socket.Send(peer_.endpoint, punch_bytes.data(), punch_bytes.size());
             const bool declined = finished && final_result == Negotiated::LocalDeclined;
-            if (!host) {
+            if (!host && final_result != Negotiated::Same) {
                 // The guest asks until it knows, and goes on asking while it decides, so the path stays open and a lost MISMATCH is sent again.
                 if (known && declined) send(lockstep::EncodeDecline());
                 else if (known && agreement.LocalAgreed()) send(lockstep::EncodeAgree());
@@ -616,6 +628,16 @@ bool Rendezvous::NegotiateRun(const Config& config, bool host, const lockstep::K
         bool wrapped = false;
         if (!PeerPayload(from, buffer.data(), size_t(n), peer_, relay, config.relay_only, payload, payload_size, wrapped)) continue;
         lockstep::Packet packet;
+        // Separate from OSN1 so clients without timing support ignore probes.
+        if (payload_size == 6 && std::memcmp(payload, "OSD1", 4) == 0 && payload[5] < online::PeerTiming::Count) {
+            if (!host && payload[4] == '?') {
+                echoing = true;
+                SendOn(socket, relay, wrapped, from, {'O', 'S', 'D', '1', '!', payload[5]});
+            }
+            if (host && measuring && payload[4] == '!' && wrapped == reply_wrapped && from == reply_to)
+                timing_.Reply(payload[5], elapsed());
+            continue;
+        }
         if (!lockstep::Parse(payload, payload_size, 0, packet)) continue;
         if (packet.type == lockstep::Type::Reject) {
             out.result = Negotiated::Refused;
@@ -635,6 +657,13 @@ bool Rendezvous::NegotiateRun(const Config& config, bool host, const lockstep::K
                 out.detail = reason;
                 return false;
             }
+            if (!known && hooks.measure_delay) {
+                // Send the check answer immediately, even near the direct-path deadline.
+                measuring = true;
+                probe_start = Clock::now();
+                const int slot = timing_.Next(0);
+                send({'O', 'S', 'D', '1', '?', uint8_t(slot)});
+            }
             if (!known) learn(lockstep::DifferingFields(keys, packet.hello));
             lockstep::Differences shown;
             shown.fields = fields;
@@ -642,7 +671,10 @@ bool Rendezvous::NegotiateRun(const Config& config, bool host, const lockstep::K
         } else if (packet.type == lockstep::Type::Mismatch && !host) {
             if (!known) {
                 learn(packet.differences.fields);
-                if (final_result == Negotiated::Same) { out.result = Negotiated::Same; return true; }
+                if (final_result == Negotiated::Same) {
+                    if (!echoing) { out.result = Negotiated::Same; return true; }
+                    linger_until = Clock::now() + milliseconds(online::PeerTiming::WindowMs);
+                }
             }
         } else if (packet.type == lockstep::Type::Agree || packet.type == lockstep::Type::Decline) {
             peer_choice = packet.type == lockstep::Type::Agree ? 1 : -1;
