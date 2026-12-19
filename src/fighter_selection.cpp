@@ -65,7 +65,7 @@ bool HintRoster(){
     return phase==Phase::Idle && kernel::R32(Main+0x38)==2;
 }
 bool Playable(uint32_t fighter){
-    return CampaignRoster()?Eligible(fighter):fighter==3 || fighter==4 || SavedVersusFighter(fighter);
+    return CampaignRoster()?Eligible(fighter):FullVersusRoster() || fighter==3 || fighter==4 || SavedVersusFighter(fighter);
 }
 void Sound(X86Context& ctx,uint32_t address){
     if(const auto fn=kernel::R32(address))Call(ctx,0,fn,{});
@@ -127,6 +127,9 @@ void NativeAccept(X86Context& ctx,uint8_t* base,unsigned row){
     if(row==2)MatchEligibleRoster();
     kernel::W32(held_at,held);kernel::W32(pressed_at,pressed);ctx=original;
 }
+}
+bool FullVersusRoster(){
+    return online_roster.load() && phase==Phase::Idle && kernel::R32(Main+0x38)==2;
 }
 bool CampaignInput(X86Context& ctx,uint8_t* base){
     if(ctx.ecx!=Main || TopMenu()!=Main || phase!=Phase::Idle)return false;

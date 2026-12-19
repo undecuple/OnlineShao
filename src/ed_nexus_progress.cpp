@@ -10,8 +10,8 @@ using namespace openshao::ed_nexus;
 
 Progress unlocked_progress{};
 bool prepared = false;
-unsigned view_depth = 0;
-Progress outer_progress{};
+unsigned view_depth = 0, save_depth = 0;
+Progress outer_progress{}, active_mask{};
 
 bool FighterPopup(uint32_t object) {
     if(object!=0x598DF0)return false;
@@ -63,31 +63,41 @@ bool PrepareUnlockedProgress(X86Context& ctx) {
 struct ScopedUnlockedProgress {
     bool active = false;
     Progress saved{};
-    explicit ScopedUnlockedProgress(X86Context& ctx) {
-        // Survival uses saved Versus unlocks from its first frame (no temporary unlock-all).
-        if (!KontentUnlocked() || !PrepareUnlockedProgress(ctx)) return;
+    explicit ScopedUnlockedProgress(X86Context& ctx, bool roster = false) {
+        if (save_depth) return;
+        if (!view_depth) {
+            if (KontentUnlocked() && PrepareUnlockedProgress(ctx)) active_mask = unlocked_progress;
+            else if (roster && openshao::fighter_selection::FullVersusRoster()) {
+                active_mask = {};
+                for (unsigned fighter = 0; fighter < 8; ++fighter) {
+                    const auto key = kernel::R32(0x4E5F98 + fighter * 12);
+                    if (key >= ProgressBytes * 8) continue;
+                    const auto mask = kernel::R32(0x4FC348 + (key & 31) * 4);
+                    for (unsigned byte = 0; byte < 4; ++byte)
+                        active_mask[(key / 32) * 4 + byte] |= uint8_t(mask >> (8 * byte));
+                }
+            } else return;
+        }
         saved = ReadProgress();
         if (view_depth++ == 0) outer_progress = saved;
-        WriteProgress(Unlock(saved, unlocked_progress));
+        WriteProgress(Unlock(saved, active_mask));
         active = true;
     }
     ~ScopedUnlockedProgress() {
         if (!active) return;
-        WriteProgress(Restore(saved, unlocked_progress, ReadProgress()));
+        WriteProgress(Restore(saved, active_mask, ReadProgress()));
         --view_depth;
     }
 };
 
 // Save the real progress even when serialization runs inside an unlocked reader scope.
 struct ScopedSavedProgress {
-    bool active = false;
     ScopedSavedProgress() {
-        if (!view_depth) return;
-        WriteProgress(Restore(outer_progress, unlocked_progress, ReadProgress()));
-        active = true;
+        if (save_depth++ == 0 && view_depth)
+            WriteProgress(Restore(outer_progress, active_mask, ReadProgress()));
     }
     ~ScopedSavedProgress() {
-        if (active) WriteProgress(Unlock(ReadProgress(), unlocked_progress));
+        if (--save_depth == 0 && view_depth) WriteProgress(Unlock(ReadProgress(), active_mask));
     }
 };
 }
@@ -104,7 +114,7 @@ OPENSHAO_PROGRESS_READER(sub_000167DF) // Frontend unlock list.
 
 X86_EXTERN_FUNC(__imp__sub_000127BB);
 X86_FUNC(sub_000127BB) {
-    ScopedUnlockedProgress view(ctx);
+    ScopedUnlockedProgress view(ctx, true);
     __imp__sub_000127BB(ctx,base);
     // Shared Solo selection: keep the roster but neutralize the P2 highlight.
     if(!openshao::fighter_selection::CharacterSelection() || openshao::fighter_selection::PlayerMode()!=0)return;
@@ -127,7 +137,7 @@ X86_EXTERN_FUNC(__imp__sub_000159E3);
 X86_FUNC(sub_000159E3) {
     // Versus could advance to Level Select under the shared difficulty popup.
     if(FighterPopup(ctx.ecx)){kernel::Return(ctx,0,0);return;}
-    ScopedUnlockedProgress view(ctx);
+    ScopedUnlockedProgress view(ctx, ctx.ecx == 0x598DF0);
     const bool character=openshao::fighter_selection::CharacterSelection();
     const auto mode=character?openshao::fighter_selection::PlayerMode():0;
     if(character)kernel::W32(0x598468,mode);
@@ -156,7 +166,7 @@ X86_FUNC(sub_00011703) {
 X86_FUNC(sub_00015010) {
     if(FighterPopup(ctx.ecx)){kernel::Return(ctx,0,2);return;}
     if(openshao::fighter_selection::LockedInput(ctx))return;
-    ScopedUnlockedProgress view(ctx);
+    ScopedUnlockedProgress view(ctx, ctx.ecx == 0x598DF0);
     const bool character=openshao::fighter_selection::CharacterSelection();
     const auto mode=character?openshao::fighter_selection::PlayerMode():0;
     unsigned locked=0;

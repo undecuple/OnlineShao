@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "launcher_online.h"
 #include <cstdlib>
 #include <filesystem>
@@ -55,7 +56,8 @@ DesktopLink LinkFromEnvironment() {
     return link;
 }
 
-Job::Job(const std::string& server_text, rdv::MatchRequest request, unsigned delay) : request_(std::move(request)), delay_(delay) {
+Job::Job(const std::string& server_text, rdv::MatchRequest request, unsigned delay, bool unlock_fighters)
+    : request_(std::move(request)), delay_(delay), unlock_fighters_(unlock_fighters) {
     std::string error;
     if (!rdv::ResolveServer(server_text, config_, error)) {
         status_.phase = Phase::Failed;
@@ -94,7 +96,7 @@ void Job::Run() {
     // The compared values hash the game files, so they are made here and not on the interface thread. Quick play puts their key on
     // its room at the server (strangers are never matched across differences); a friend-code game sends none and compares the two
     // copies with each other once the room is made (Negotiate).
-    const auto keys = netplay::session::CompatibilityKeys();
+    const auto keys = netplay::session::CompatibilityKeys(unlock_fighters_);
     const bool quick = request_.mode == rdv::MatchMode::Quick;
     request_.compat_key = netplay::online::ServerKeyFor(quick, keys);
     rdv::MatchHooks hooks;
@@ -138,6 +140,11 @@ void Job::Run() {
         check.cancelled = [this] { return cancel_.load(); };
         check.differences = [this](const std::vector<std::string>& found) {
             std::lock_guard guard(lock_);
+            if (std::find(found.begin(), found.end(), "versus_roster") != found.end()) {
+                choice_.store(-1);
+                status_.detail = netplay::lockstep::kRosterMismatch;
+                return;
+            }
             status_.fields = found;
             status_.words = netplay::lockstep::WordsList(found);
             status_.phase = Phase::Mismatch;
@@ -146,6 +153,10 @@ void Job::Run() {
         rdv::Negotiation negotiation;
         const bool go = rendezvous->Negotiate(config_, result.host, keys, check, negotiation);
         std::lock_guard guard(lock_);
+        if (status_.detail == netplay::lockstep::kRosterMismatch) {
+            status_.phase = Phase::Failed;
+            return;
+        }
         status_.detail = negotiation.detail;
         if (!go) {
             using N = rdv::Negotiated;
@@ -169,6 +180,7 @@ void Job::Run() {
     match_.server = config_;
     match_.host = result.host;
     match_.delay = delay_;
+    match_.unlock_fighters = unlock_fighters_;
     match_.unchecked = unchecked;
     match_.differences = std::move(fields);
     status_.phase = Phase::Ready;

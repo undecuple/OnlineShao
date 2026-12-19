@@ -94,7 +94,34 @@ X86_FUNC(__imp__sub_00015C86){
     kernel::W32(Main+0x18,Characters);kernel::W32(Main+0x1C,2);kernel::W32(Characters+0x30,~0u);
     ctx.esi=ctx.edi=0xBAD;kernel::Return(ctx,77,2);
 }
-X86_FUNC(__imp__sub_000127BB){InitializeNativeRoster();kernel::Return(ctx,0,0);}
+X86_EXTERN_FUNC(sub_00012720);
+X86_EXTERN_FUNC(sub_00014291);
+X86_EXTERN_FUNC(sub_000132A6);
+X86_FUNC(__imp__sub_000127BB){
+    if(openshao::fighter_selection::FullVersusRoster()){
+        auto nested=ctx;
+        sub_00012720(nested,base);
+    }
+    InitializeNativeRoster();
+    kernel::Return(ctx,0,0);
+}
+X86_FUNC(__imp__sub_00012720){
+    Check(kernel::R32(Progress+16)==0x18,"outer save sees real unlocks");
+    auto nested=ctx;
+    sub_00014291(nested,base);
+    Check(kernel::R32(Progress+16)==0x18,"inner save return keeps real unlocks");
+    kernel::Return(ctx,0,0);
+}
+X86_FUNC(__imp__sub_00014291){
+    auto nested=ctx;
+    sub_000132A6(nested,base);
+    Check(kernel::R32(Progress+16)==0x18,"nested reader leaves save clean");
+    kernel::Return(ctx,0,0);
+}
+X86_FUNC(__imp__sub_000132A6){
+    Check(kernel::R32(Progress+16)==0x18,"reader during serialization sees real unlocks");
+    kernel::Return(ctx,0,0);
+}
 X86_FUNC(__imp__sub_00011703){
     for(unsigned slot=0;slot<8;++slot)
         kernel::W32(0x58FB40+slot*0x348,kernel::R32(Characters+0x48+slot*12));
@@ -119,11 +146,10 @@ X86_FUNC(__imp__sub_000159E3){
     kernel::W32(Characters+0x40,7);kernel::Return(ctx,0x5678,0);
 }
 #define UNUSED_IMPORT(name) X86_FUNC(__imp__##name){kernel::Return(ctx,0,0);}
-UNUSED_IMPORT(sub_000132A6) UNUSED_IMPORT(sub_0001498F) UNUSED_IMPORT(sub_000117AD)
+UNUSED_IMPORT(sub_0001498F) UNUSED_IMPORT(sub_000117AD)
 UNUSED_IMPORT(sub_00012829) UNUSED_IMPORT(sub_000167DF)
 UNUSED_IMPORT(sub_00013B57) UNUSED_IMPORT(sub_0001566E)
-UNUSED_IMPORT(sub_00015EF2) UNUSED_IMPORT(sub_00012720) UNUSED_IMPORT(sub_000166DB)
-UNUSED_IMPORT(sub_00014291)
+UNUSED_IMPORT(sub_00015EF2) UNUSED_IMPORT(sub_000166DB)
 #undef UNUSED_IMPORT
 namespace openshao::difficulty {
 void DrawFighterHint(X86Context&,std::string_view,std::string_view message){hint_message=message;}
@@ -137,7 +163,21 @@ void DrawPopup(X86Context& ctx,uint8_t*){
 }
 int main(){
     using namespace openshao::fighter_selection;
-    Reset();auto ctx=Context();
+    Reset(2,0x18);
+    online_roster.store(true);
+    const auto before=SavedProgress();
+    auto ctx=Context(Characters);
+    sub_000127BB(ctx,memory.data());
+    Check(native_cursor_roster_count==8 && native_portrait_mask==0xff && !LockedPortrait(7),"online roster exposes all eight fighters");
+    Check(before==SavedProgress(),"online roster restores all progress bytes");
+    kernel::W32(Main+0x38,0);
+    Check(!FullVersusRoster(),"online unlock does not follow the player into Solo");
+    kernel::W32(Main+0x38,2);
+    online_roster.store(false);
+    ctx=Context(Characters);
+    sub_000127BB(ctx,memory.data());
+    Check(RosterEquals({3,4}) && LockedPortrait(7) && before==SavedProgress(),"session end restores saved roster");
+    Reset();ctx=Context();
     Check(MainClip(11)==11,"ordinary Versus keeps its own entry clip");
     Check(CampaignInput(ctx,memory.data()),"original Solo entry is consumed");
     Check(MainClip(3)==1 && MainClip(11)==7 && MainClip(12)==8,

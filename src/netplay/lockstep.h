@@ -86,6 +86,8 @@ inline constexpr const char* kNoMods = "off";
 // What a REJECT says when the HELLO carries a "mods_fingerprint" other than kNoMods (an older or modified build that runs
 // mods online), or an empty string. A HELLO without the key is not refused here: Compatibility compares what both sides list.
 std::string ModsRefusal(const Hello& theirs);
+inline constexpr char kRosterMismatch[] = "different Versus character unlock settings";
+std::string RosterRefusal(const Keys& mine, const Hello& theirs);
 // What a REJECT says when the HELLO's protocol is not ours (such players can never play), or an empty string.
 inline constexpr const char* kProtocolRefusal = "The other player runs an OnlineShao version that can't connect to yours.";
 std::string ProtocolRefusal(const Hello& theirs);

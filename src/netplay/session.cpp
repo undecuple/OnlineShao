@@ -19,6 +19,7 @@
 #endif
 #include "core/log.h"
 #include "host.h"
+#include "fighter_selection.h"
 #include "kernel/kernel.h"
 #include "mods/json.h"
 #include "mods/sha256.h"
@@ -82,6 +83,7 @@ struct State {
     bool peer_left = false;
     uint64_t long_waits = 0;  // frame waits that passed 250 ms
     uint32_t desync_frame = 0;  // first frame whose hashes differed; 0 for none
+    bool unlock_fighters = false;
     bool unchecked = false;     // a friend-code match whose copies differ, and both players chose Play anyway (AdoptMatch)
     std::vector<std::string> differences;  // the differing keys of that match
     // --rng-log pause probe: the last values of 0x5892AC and 0x6C03D4 written to the log (~0 before the first line).
@@ -213,7 +215,7 @@ std::string Platform() { return EnvOr("OPENSHAO_TEST_PLATFORM", kPlatform); }
 // between platforms for one build. The protocol is checked by the HELLO itself and added by online::CompatKey.
 lockstep::Keys OnlineKeys(const std::map<std::string, std::string>& conditions) {
     lockstep::Keys keys = {{"build_id", BuildId()}, {"platform", Platform()}};
-    for (const char* name : {"xbox_cache_fingerprint", "mods_fingerprint", "guest_quantum"}) {
+    for (const char* name : {"xbox_cache_fingerprint", "mods_fingerprint", "guest_quantum", "versus_roster"}) {
         const auto found = conditions.find(name);
         if (found != conditions.end()) keys[name] = found->second;
     }
@@ -428,6 +430,7 @@ std::FILE* OpenWrite(const fs::path& path) {
 void FinishLocked(State& s) {
     if (s.finished || !s.started) return;
     s.finished = true;
+    fighter_selection::online_roster.store(false);
     g_active.store(false);
     // Every guest thread that waits for the scheduler's token returns and runs on the host clock again (this also runs
     // on the watchdog and atexit threads, which are not scheduled).
@@ -481,17 +484,19 @@ void Configure(const Settings& settings) {
     auto& s = S();
     std::lock_guard guard(s.lock);
     s.settings = settings;
+    s.unlock_fighters = false;
     s.mode = settings.online != Online::Off ? Mode::Online : !settings.record.empty() ? Mode::Record :
         !settings.replay.empty() ? Mode::Replay : Mode::Off;
     g_requested.store(s.mode != Mode::Off);
     g_online.store(s.mode == Mode::Online);
 }
-lockstep::Keys CompatibilityKeys() {
+lockstep::Keys CompatibilityKeys(bool unlock_fighters) {
     std::map<std::string, std::string> measured = {
         {"xbox_cache_fingerprint", FolderFingerprint(paths::Cache() / "xbox")},
         {"mods_fingerprint", std::string(lockstep::kNoMods)},
     };
     AddQuantum(measured);
+    if (unlock_fighters) measured["versus_roster"] = "all";
     const auto keys = OnlineKeys(measured);
     LOGR("netplay: compatibility fields: %s, protocol=%u", ListValues(keys).c_str(), unsigned(lockstep::kProtocol));
     return keys;
@@ -522,6 +527,7 @@ void AdoptMatch(Match match) {
     s.settings.auto_delay = match.delay == 0;
     if (match.delay) s.settings.delay = match.delay;
     s.rendezvous = std::move(match.rendezvous);
+    s.unlock_fighters = match.unlock_fighters;
     s.unchecked = match.unchecked;
     s.differences = std::move(match.differences);
     s.mode = Mode::Online;
@@ -597,6 +603,7 @@ bool Start(const fs::path& save_directory, std::string& error) {
     }
     auto conditions = Conditions(save_directory, settings.online != Online::Off);
     AddQuantum(conditions);
+    if (settings.online != Online::Off && s.unlock_fighters) conditions["versus_roster"] = "all";
     // The handshake can take minutes: it runs before the lock, so a poller is not stalled meanwhile.
     uint32_t online_seed = 0;
     if (settings.online != Online::Off && !Connect(settings, conditions, s, online_seed, error)) return false;
@@ -690,6 +697,7 @@ bool Start(const fs::path& save_directory, std::string& error) {
     // 1 January 2005 plus the seed in milliseconds), so the two agree.
     session_clock::Start(session_clock::kDefaultBase + uint64_t(s.seed) * 10000);
     guest_run::Start(session_clock::kDefaultBase + uint64_t(s.seed) * 10000);  // V is the same system time
+    fighter_selection::online_roster.store(s.mode == Mode::Online && s.unlock_fighters);
     g_active.store(true);
     // The SDK's blank thread stops writing guest memory and running the callback: under the guest scheduler the blanks run on
     // V (guest_run.h), on the opt-out path once per Swap (title::SwapBlank). CreateDevice then allocates the argument block.

@@ -51,7 +51,7 @@ struct Status {
 // One matchmaking attempt on its own thread. The destructor cancels it and waits.
 class Job {
 public:
-    Job(const std::string& server_text, netplay::rendezvous::MatchRequest request, unsigned delay);
+    Job(const std::string& server_text, netplay::rendezvous::MatchRequest request, unsigned delay, bool unlock_fighters = false);
     Job(const Job&) = delete;
     Job& operator=(const Job&) = delete;
     ~Job();
@@ -71,6 +71,7 @@ private:
     netplay::rendezvous::Config config_;
     netplay::rendezvous::MatchRequest request_;
     unsigned delay_ = 0;
+    bool unlock_fighters_ = false;
     std::atomic<bool> cancel_{false};
     std::atomic<int> choice_{0};  // 0 not chosen, 1 Play anyway, -1 Cancel
     std::thread worker_;

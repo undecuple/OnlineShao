@@ -51,6 +51,7 @@ struct Match {
     unsigned delay = 0;         // 1 to 8, or 0 for auto
     // A friend-code match whose copies differ and both players chose Play anyway (Rendezvous::Negotiate): the session is
     // "unchecked". `differences` are the differing keys, for the log; the host then accepts the joining copy's different keys.
+    bool unlock_fighters = false;
     bool unchecked = false;
     std::vector<std::string> differences;
 };
@@ -61,7 +62,7 @@ void AdoptMatch(Match match);
 // game files fingerprint (xbox_cache_fingerprint), mods_fingerprint ("off") and a non-default guest_quantum. No settings and no
 // executable hash: personal settings may differ and the host's rules travel in ACCEPT. The compatibility key the launcher sends
 // to the server is made from these (online::CompatKey). Logs the fields (digests and names, no paths).
-lockstep::Keys CompatibilityKeys();
+lockstep::Keys CompatibilityKeys(bool unlock_fighters = false);
 // The game's settings, reached through two hooks so that this code does not depend on the launcher (host.cpp registers them
 // before Start). `collect`: this player's simulation-affecting settings, the host rules it sends (session_rules.h). `apply`: the
 // guest takes the host's rules for the session, in memory only, and reports `error` or a `summary` of what was applied.
