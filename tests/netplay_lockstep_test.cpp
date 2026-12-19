@@ -447,6 +447,13 @@ void AgreementStates() {
 }  // namespace
 
 int main() {
+    Hello peer{};
+    const Keys full{{"versus_roster", "all"}};
+    Check(RosterRefusal({},peer).empty(),"default rosters remain compatible");
+    Check(!RosterRefusal(full,peer).empty(),"unlocked host refuses default guest");
+    peer.keys=full;
+    Check(!RosterRefusal({},peer).empty(),"default host refuses unlocked guest");
+    Check(RosterRefusal(full,peer).empty(),"both players opted in");
     RoundTrips();
     Rejections();
     Redundancy();

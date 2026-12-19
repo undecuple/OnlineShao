@@ -118,8 +118,11 @@ player runs an OnlineShao version that can't connect to yours." Both of you need
 - **No spectators**, no more than two players, and no friends list. Use a room code to play with someone you know.
 - **A session opens on the Versus roster.** Both games skip the intro movies and the title and start on the Versus character
   select, with player 1 (the host) on pad 1 and player 2 on pad 2. Back leaves the roster for the main menu. Each player
-  picks a fighter in their own game, and the match starts. Fighters still locked in your save show their unlock hint instead. If
-  your save folders differ, the log warns that the Versus rosters may differ and the session may drift.
+  picks a fighter in their own game, and the match starts.
+- **Unlock all characters this session** on the Online tab makes all eight Versus fighters available until the session ends.
+  Both players must choose the same setting before matchmaking. Quick play only pairs matching settings.
+  The option starts off and leaves saved unlocks unchanged. With it off, locked fighters show their unlock hints.
+  Different saves can then give the players different rosters and cause the session to drift.
 - **What must match: same release, same system, same game files.** Your language, controls, mouse, window and graphics
   options, volume, Discord and update settings are yours and may differ. In Quick play, a player whose release, system or
   game dump differs from yours is never matched with you. With a friend's code you get the choice described in

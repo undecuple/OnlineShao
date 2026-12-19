@@ -1,7 +1,10 @@
 #pragma once
 #include <cstdint>
+#include <atomic>
 struct X86Context;
 namespace openshao::fighter_selection {
+inline std::atomic<bool> online_roster{false};
+bool FullVersusRoster();
 enum class Purpose { Campaign, Survival };
 bool CampaignInput(X86Context&, uint8_t* base);
 void Begin(X86Context&, uint8_t* base, Purpose, uint32_t player_mode,

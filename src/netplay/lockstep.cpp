@@ -292,6 +292,12 @@ std::string WordsList(const std::vector<std::string>& fields) {
     for (const auto& field : fields) text += (text.empty() ? "" : "; ") + Words(field);
     return text;
 }
+std::string RosterRefusal(const Keys& mine, const Hello& theirs) {
+    const auto local = mine.find("versus_roster"), peer = theirs.keys.find("versus_roster");
+    if (local == mine.end() && peer == theirs.keys.end()) return {};
+    if (local != mine.end() && peer != theirs.keys.end() && local->second == "all" && peer->second == "all") return {};
+    return kRosterMismatch;
+}
 std::string ModsRefusal(const Hello& theirs) {
     const auto found = theirs.keys.find("mods_fingerprint");
     if (found == theirs.keys.end() || found->second == kNoMods) return {};

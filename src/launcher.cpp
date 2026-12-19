@@ -295,6 +295,7 @@ struct Session {
     footer_layout::CachedCheckPulse cached_check_pulse;
     // The Online page. The job is the matchmaking attempt in flight; a cancelled one finishes on its own and is joined later.
     lobby::Prefs online_prefs;
+    bool unlock_fighters = false;
     bool online_loaded = false, online_copied = false;
     char server_buffer[256] = {}, code_buffer[40] = {};
     std::unique_ptr<lobby::Job> online_job;
@@ -330,7 +331,7 @@ struct Session {
         online_status = {};
         online_copied = false;
         if (remember_server) { online_prefs.server = ServerText(); SaveOnline(); }
-        online_job = std::make_unique<lobby::Job>(ServerText(), std::move(request), online_prefs.delay);
+        online_job = std::make_unique<lobby::Job>(ServerText(), std::move(request), online_prefs.delay, unlock_fighters);
     }
     void CancelOnline() {
         if (!online_job) return;
@@ -381,6 +382,7 @@ struct Session {
     }
     static const char* OnlineErrorKey(const lobby::Status& status) {
         using E = netplay::rendezvous::MatchError;
+        if (status.detail == netplay::lockstep::kRosterMismatch) return "online.error_roster";
         if (status.bad_server) return "online.error_bad_server";
         switch (status.error) {
             case E::Server: return "online.error_server";
@@ -897,7 +899,13 @@ void OnlinePage(Session& s, const Canvas& c, float W, float H) {
         x += width + 8;
     }
 
-    if (!s.mods->View().installed.empty()) c.Text(Weight::Medium, 18.5f, left, 282, Rgb(color::Warning), T("online.mods_off"));
+    ImGui::BeginDisabled(busy);
+    const auto unlock = Item("##online-unlock", c, left, 278, 456, 304);
+    if (!busy && unlock.clicked) s.unlock_fighters = !s.unlock_fighters;
+    art::Toggle(c, left, 280, s.unlock_fighters, unlock.hovered);
+    c.Text(Weight::Medium, 18.5f, left + 50, 282, Rgb(color::Paper), T("online.unlock_fighters"));
+    ImGui::EndDisabled();
+    if (!s.mods->View().installed.empty()) c.Text(Weight::Medium, 18.5f, 468, 282, Rgb(color::Warning), T("online.mods_off"));
     if (!s.online_error_key.empty()) c.Text(Weight::Medium, 18.5f, left, 306, Rgb(color::Warning), T(s.online_error_key), W - 96);
 
     if (!busy) {

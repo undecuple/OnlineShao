@@ -628,6 +628,7 @@ bool Rendezvous::NegotiateRun(const Config& config, bool host, const lockstep::K
         if (packet.type == lockstep::Type::Hello && host && packet.hello.stage == lockstep::kStageCheck) {
             std::string reason = lockstep::ProtocolRefusal(packet.hello);
             if (reason.empty()) reason = lockstep::ModsRefusal(packet.hello);
+            if (reason.empty()) reason = lockstep::RosterRefusal(keys, packet.hello);
             if (!reason.empty()) {
                 for (int i = 0; i < 3; ++i) send(lockstep::EncodeReject({reason}));
                 out.result = Negotiated::Refused;

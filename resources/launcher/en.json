@@ -155,6 +155,8 @@
     "online.server_reset": "Reset",
     "online.delay": "Input delay",
     "online.delay_auto": "Auto",
+    "online.unlock_fighters": "Unlock all characters this session",
+    "online.error_roster": "Both players must use the same Unlock all characters setting.",
     "online.mods_off": "Mods are turned off for online play.",
     "online.quick": "Quick play",
     "online.quick_hint": "Find a random opponent.",

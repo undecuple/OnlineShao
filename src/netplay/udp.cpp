@@ -148,6 +148,7 @@ Reply HostAnswer(const uint8_t* data, size_t size, const HostOffer& offer, const
     if (packet.hello.stage != lockstep::kStageBoot) return Reply::Ignored;  // the launcher's check of a friend-code match, not this handshake
     auto reason = lockstep::ProtocolRefusal(packet.hello);
     if (reason.empty()) reason = lockstep::ModsRefusal(packet.hello);
+    if (reason.empty()) reason = lockstep::RosterRefusal(keys, packet.hello);
     if (reason.empty() && !offer.allow_differences) reason = lockstep::Compatibility(keys, packet.hello);
     if (!reason.empty()) {
         reply = lockstep::EncodeReject({reason});
