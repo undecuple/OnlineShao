@@ -352,7 +352,7 @@ bool Connect(const Settings& settings, const std::map<std::string, std::string>&
         offer.session = uint32_t(Mix64(now ^ 0x5E55105) >> 8) | 1;
         unsigned delay = settings.delay;
         // Auto: from the round trip the launcher measured while it made the match (online.h); a session with no match keeps 2.
-        if (settings.auto_delay) delay = online::AutoDelay(s.rendezvous ? s.rendezvous->PeerRttEstimateMs() : -1);
+        if (settings.auto_delay) delay = s.rendezvous ? s.rendezvous->AutomaticDelay() : online::AutoDelay(-1);
         offer.delay = uint8_t(std::clamp(delay, lockstep::kMinDelay, lockstep::kMaxDelay));
         offer.saves = saves;
         offer.allow_differences = s.unchecked;  // both players chose Play anyway in the launcher

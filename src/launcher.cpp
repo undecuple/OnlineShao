@@ -296,6 +296,7 @@ struct Session {
     // The Online page. The job is the matchmaking attempt in flight; a cancelled one finishes on its own and is joined later.
     lobby::Prefs online_prefs;
     bool unlock_fighters = false;
+    bool advanced_delay = false;
     bool online_loaded = false, online_copied = false;
     char server_buffer[256] = {}, code_buffer[40] = {};
     std::unique_ptr<lobby::Job> online_job;
@@ -308,6 +309,7 @@ struct Session {
         if (online_loaded) return;
         online_loaded = true;
         online_prefs = lobby::LoadPrefs();
+        advanced_delay = online_prefs.delay != 0;
         std::snprintf(server_buffer, sizeof server_buffer, "%s", online_prefs.server.c_str());
     }
     void SaveOnline() {
@@ -882,10 +884,18 @@ void OnlinePage(Session& s, const Canvas& c, float W, float H) {
     if (Link("Reset##online-server", c, 632, 198, T("online.server_reset"), false, !busy))
         std::snprintf(s.server_buffer, sizeof s.server_buffer, "%s", lobby::DefaultServer().c_str());
 
-    // The delay: Auto picks 1 to 4 frames from the round trip once the match is made (netplay::online::AutoDelay).
     c.Text(Weight::Medium, 19, left, 244, Rgb(color::Mist), T("online.delay"));
     float x = 190;
     for (unsigned delay = 0; delay <= 8; ++delay) {
+        if (delay == 1) {
+            std::string advanced = T("online.advanced");
+            if (!s.advanced_delay && s.online_prefs.delay) advanced += " (" + std::to_string(s.online_prefs.delay) + ")";
+            const float w = ButtonWidth(c, advanced.c_str(), 120);
+            if (Button("##advanced-delay", c, x, 234, x + w, 270, advanced.c_str(), s.advanced_delay, !busy))
+                s.advanced_delay = !s.advanced_delay;
+            if (!s.advanced_delay) break;
+            x += w + 8;
+        }
         char id[32];
         std::snprintf(id, sizeof id, "##online-delay-%u", delay);
         const char* label = T("online.delay_auto");

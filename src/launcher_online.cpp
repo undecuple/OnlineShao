@@ -135,6 +135,7 @@ void Job::Run() {
             status_.phase = Phase::Checking;
         }
         rdv::NegotiateHooks check;
+        check.measure_delay = result.host && delay_ == 0;
         check.cancelled = [this] { return cancel_.load(); };
         check.differences = [this, quick](const std::vector<std::string>& found) {
             std::lock_guard guard(lock_);

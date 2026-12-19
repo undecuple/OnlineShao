@@ -145,6 +145,7 @@ enum class Negotiated {
     Failed,        // the server or the path was lost; `detail` says
 };
 struct NegotiateHooks {
+    bool measure_delay = false;
     std::function<bool()> cancelled;                                   // polled; true ends the check with Negotiated::Cancelled
     std::function<void(const std::vector<std::string>&)> differences;  // once, as soon as the differing keys are known (never when the copies agree)
     std::function<int()> choice;                                       // polled: 0 not chosen yet, 1 Play anyway, -1 Cancel
@@ -175,6 +176,7 @@ public:
     bool Negotiate(const Config& config, bool host, const lockstep::Keys& keys, const NegotiateHooks& hooks, Negotiation& out);
     // The round trip to the server as the owning thread last measured it, -1 when unknown; safe to call from any thread.
     int ServerRttMs() const { return rtt_.load(); }
+    unsigned AutomaticDelay() const { return timing_.Delay(PeerRttEstimateMs()); }
     // Twice that, standing in for the round trip to the other player (ASSUMPTION: both are about as far from the server).
     int PeerRttEstimateMs() const { const int r = rtt_.load(); return r < 0 ? -1 : 2 * r; }
     // Connects, makes or joins the room and runs the OSN1 handshake over the direct path, then the relay. On success `link`
@@ -216,6 +218,7 @@ private:
     std::unique_ptr<udp::Socket> socket_;  // bound and probed by Match, taken over by Run
     std::thread keepalive_;                // between Match and Run: heartbeats, the UDP probe and the room's pushes
     std::atomic<bool> keepalive_stop_{false};
+    online::PeerTiming timing_;
     std::atomic<int> rtt_{-1};             // psnr_rtt_ms, refreshed by Service
 };
 }  // namespace openshao::netplay::rendezvous

@@ -36,15 +36,29 @@ static void Codes() {
 }
 
 static void Delay() {
-    Check(online::AutoDelay(0) == 1, "0 ms is 1 frame");
-    Check(online::AutoDelay(39) == 1, "39 ms is 1 frame");
-    Check(online::AutoDelay(40) == 2, "40 ms is 2 frames");
-    Check(online::AutoDelay(79) == 2, "79 ms is 2 frames");
-    Check(online::AutoDelay(80) == 3, "80 ms is 3 frames");
-    Check(online::AutoDelay(129) == 3, "129 ms is 3 frames");
-    Check(online::AutoDelay(130) == 4, "130 ms is 4 frames");
-    Check(online::AutoDelay(2000) == 4, "a slow link stays at 4 frames");
-    Check(online::AutoDelay(-1) == 2, "an unknown round trip gives the default 2");
+    Check(online::AutoDelay(-1) == 2 && online::AutoDelay(0) == 1, "unknown and local latency");
+    const int edges[] = {20, 40, 60, 80, 110, 140, 170};
+    for (unsigned i = 0; i < 7; ++i)
+        Check(online::AutoDelay(edges[i]-1) == i+1 && online::AutoDelay(edges[i]) == i+2, "delay boundary");
+    Check(online::AutoDelay(100) == 5 && online::AutoDelay(100, 10) == 6, "jitter adds headroom");
+    online::PeerTiming t;
+    Check(t.Delay(90) == 5 && !t.Done(799) && t.Done(800), "bounded fallback");
+    for (int i = 0; i < 5; ++i) {
+        Check(t.Next(i*60) == i && t.Next(i*60+1) == -1, "pace probes");
+    }
+    t.Reply(7, 100);
+    t.Reply(1, 160);
+    t.Reply(1, 161);
+    t.Reply(0, 90);
+    t.Reply(2, 230);
+    t.Reply(3, 280);
+    Check(!t.Done(400), "duplicates and invalid slots do not count");
+    t.Reply(4, 620);
+    Check(t.Done(620) && t.Delay(0) == 6, "median 100 and deviation 10 ignore a late outlier");
+    online::PeerTiming sparse;
+    sparse.Next(0);
+    sparse.Reply(0, 800);
+    Check(sparse.Delay(-1) == 2, "late response ignored");
     for (int ms = 0; ms < 1000; ++ms) {
         const unsigned d = online::AutoDelay(ms);
         Check(d >= lockstep::kMinDelay && d <= lockstep::kMaxDelay, "the delay is always one the session accepts");
