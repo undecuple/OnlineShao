@@ -114,6 +114,8 @@ void DetachFixture(unsigned index) {
 }
 namespace openshao::controller {
 void SetMultiplayer(bool enabled) {
+    // Each online player sends local port 0, including the guest.
+    if (openshao::netplay::session::OnlineRequested()) enabled=false;
     std::lock_guard guard(lock);
     if (multiplayer==enabled) return;
     multiplayer=enabled;
