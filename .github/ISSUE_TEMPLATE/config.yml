@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Search existing issues
-    url: https://github.com/OAleex/OpenShao/issues?q=is%3Aissue
+    url: https://github.com/undecuple/OnlineShao/issues?q=is%3Aissue
     about: Find earlier reports and suggestions before opening a new issue.
   - name: Download the latest release
-    url: https://github.com/OAleex/OpenShao/releases/latest
+    url: https://github.com/undecuple/OnlineShao/releases/latest
     about: Update OpenShao before reporting. The problem may already be fixed.
   - name: Player instructions and folders
-    url: https://github.com/OAleex/OpenShao#where-are-my-saves-settings-and-logs
+    url: https://github.com/undecuple/OnlineShao#where-are-my-saves-settings-and-logs
     about: Find your saves, settings, logs and diagnostic reports.

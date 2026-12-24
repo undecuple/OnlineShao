@@ -31,8 +31,8 @@ sudo apt install clang lld cmake ninja-build git python3 pkg-config libx11-dev l
 ## Get the source
 
 ```sh
-git clone https://github.com/OAleex/OpenShao.git
-cd OpenShao
+git clone https://github.com/undecuple/OnlineShao.git
+cd OnlineShao
 git clone https://github.com/TGP482/XboxXBERecomp.git third_party/XboxXBERecomp
 git -C third_party/XboxXBERecomp checkout f7b13fdbf9560a3b3928aea24e37c789b24408f0
 ```
@@ -90,34 +90,13 @@ The WSL build output goes to `~/.cache/openshao/`, in a separate folder for each
 
 ### Repositories
 
-Publish the application in `OAleex/OpenShao`. Publish the mod catalog in `OAleex/OpenShao-Mods`.
-The updater accepts application downloads from `OAleex/OpenShao/releases/download/`.
+Publish the application in `undecuple/OnlineShao` (the repository in `src/project_repository.h`). The mod catalog stays upstream's, `OAleex/OpenShao-Mods`.
+The updater accepts application downloads from `undecuple/OnlineShao/releases/download/`.
 The mod browser reads `OpenShao-Mods/master/mods.json`. Keep that branch available unless the catalog URL changes in a later build.
 
 ### Version and packages
 
-Use `major.minor.patch` for the application version. Use `v<version>` for its release tag.
-Keep these version fields synchronized before building:
-
-| File | Version fields |
-| --- | --- |
-| `CMakeLists.txt` | `project(OpenShao VERSION ...)` |
-| `resources/app.rc` | `FILEVERSION`, `PRODUCTVERSION`, `FileVersion`, `ProductVersion` |
-| `src/mods/version.h` | `RecompVersion` |
-| `tools/package_release.py` | Default value of `--version` |
-
-The build script uses the packager's default version. Changing only the CMake version does not update the package names or mod compatibility version.
-
-1. Set all version fields.
-2. Build with `--test` and include both platforms.
-3. Review the exact source used for the builds.
-4. Commit that source.
-5. Push that source to the application repository.
-6. Create a draft release with the version tag pointing to that commit.
-7. Attach both packages and the generated `checksums.txt`.
-8. Select **Set as latest release**.
-9. Clear **This is a pre-release**.
-10. Publish the stable release.
+Versions, the fields to keep in step and the release steps are in [Releasing](RELEASING.md). A version is upstream's plus `-online.<n>`, for example `0.6.0-online.4`, and the draft release comes from its pushed tag; `tools/release_local.py --publish` uploads the packages.
 
 Write the version's changes in its GitHub release notes. Keep the README focused on
 the project and current usage.
@@ -127,7 +106,7 @@ Keep the generated package names. Publish a higher version for every update.
 Use a patch increment for fixes and a minor increment for new features.
 Mark preview builds as prereleases.
 
-Each package holds the executable, `readme.txt` and `licenses/`. The ZIP puts them at the archive root. The `.tar.gz` puts them in one `OpenShao` folder. Game files, mods, logs, saves and settings are never included.
+Each package holds the executable, `readme.txt`, `recomplauncher.json` and `licenses/`. The ZIP puts them at the archive root. The `.tar.gz` puts them in one `OpenShao` folder. Game files, mods, logs, saves and settings are never included.
 Publish the source and the dependency notices with every binary release.
 
 ### Mod releases

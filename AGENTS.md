@@ -147,7 +147,7 @@ Successful builds create a release package and `checksums.txt` automatically.
 Configuration-only runs skip packaging.
 GitHub supplies source archives for release tags.
 
-Each package contains the executable, `readme.txt` and `licenses/`, including the project license text.
+Each package contains the executable, `readme.txt`, `recomplauncher.json` and `licenses/`, including the project license text.
 The `.tar.gz` puts those files in one `OpenShao` folder.
 
 Keep `README.md`, `UPSTREAM.md`, `AGENTS.md`, and `docs/` in the source repository, outside the packages.

@@ -5,9 +5,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/OAleex/OpenShao/releases/latest"><img src="https://img.shields.io/badge/Download-Latest-2563eb?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download the latest release"></a>
-  <a href="https://github.com/OAleex/OpenShao/releases/latest"><img src="https://img.shields.io/github/v/release/OAleex/OpenShao?style=for-the-badge&amp;logo=github&amp;label=Latest%20release&amp;cacheSeconds=300" alt="Latest stable release"></a>
-  <a href="https://github.com/OAleex/OpenShao/releases"><img src="https://img.shields.io/github/downloads/OAleex/OpenShao/total?style=for-the-badge&amp;logo=github&amp;label=Release%20downloads" alt="Total GitHub release downloads"></a>
+  <a href="https://github.com/undecuple/OnlineShao/releases/latest"><img src="https://img.shields.io/badge/Download-Latest-2563eb?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download the latest release"></a>
+  <a href="https://github.com/undecuple/OnlineShao/releases/latest"><img src="https://img.shields.io/github/v/release/undecuple/OnlineShao?style=for-the-badge&amp;logo=github&amp;label=Latest%20release&amp;cacheSeconds=300" alt="Latest stable release"></a>
+  <a href="https://github.com/undecuple/OnlineShao/releases"><img src="https://img.shields.io/github/downloads/undecuple/OnlineShao/total?style=for-the-badge&amp;logo=github&amp;label=Release%20downloads" alt="Total GitHub release downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0--or--later-blue?style=for-the-badge" alt="GPL-2.0-or-later license"></a>
 </p>
 
@@ -17,7 +17,7 @@ The goal is to fix bugs, improve the experience and restore cut content while pr
 the game's identity, atmosphere and gameplay. Restorations use evidence from the original
 game and its development.
 
-[Contributing](CONTRIBUTING.md) · [AI usage policy](AI_POLICY.md) · [Release notes](https://github.com/OAleex/OpenShao/releases)
+[Contributing](CONTRIBUTING.md) · [AI usage policy](AI_POLICY.md) · [Release notes](https://github.com/undecuple/OnlineShao/releases)
 
 > [!IMPORTANT]
 > OpenShao does not include the game. You need your own **USA/Europe Xbox copy**.
@@ -34,7 +34,7 @@ game and its development.
 
 You can install the release with [RecompLauncher](https://recomplauncher.com), or by downloading the zip as follows.
 
-1. Download the [latest release](https://github.com/OAleex/OpenShao/releases/latest) for your system.
+1. Download the [latest release](https://github.com/undecuple/OnlineShao/releases/latest) for your system.
 2. Extract it to a folder.
 3. Open **OpenShao**.
 4. Choose the launcher language. OpenShao selects your system language first.
@@ -96,7 +96,7 @@ Press **X** for the options: filter, intensity, vignette, tilt, quality and came
 Photos are saved as PNG files in `Pictures\OpenShao` on Windows and `~/Pictures/OpenShao` on Linux.
 Press **F12** at any time to save a screenshot to the same folder.
 
-Version-specific changes are in the [release notes](https://github.com/OAleex/OpenShao/releases).
+Version-specific changes are in the [release notes](https://github.com/undecuple/OnlineShao/releases).
 
 ## Known issues
 
@@ -208,8 +208,8 @@ For graphics or audio problems, choose that form on GitHub. **Report a bug** als
 You can include multiple modes, screens or locations in one report.
 Group the steps, expected behavior and actual behavior by mode, screen or location.
 
-Use the [new feature form](https://github.com/OAleex/OpenShao/issues/new?template=feature_request.yml) to request something new.
-Use the [quality-of-life form](https://github.com/OAleex/OpenShao/issues/new?template=quality_of_life.yml) to suggest an improvement to an existing feature.
+Use the [new feature form](https://github.com/undecuple/OnlineShao/issues/new?template=feature_request.yml) to request something new.
+Use the [quality-of-life form](https://github.com/undecuple/OnlineShao/issues/new?template=quality_of_life.yml) to suggest an improvement to an existing feature.
 
 OpenShao saves reports in the data folder under `reports`.
 
