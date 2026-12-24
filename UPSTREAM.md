@@ -13,7 +13,8 @@ It preserves the SDK checkout.
 The adaptations cover graphics, audio, movies, input, storage, mods, diagnostics and startup.
 The controller report mapping derives from this SDK.
 
-The executable includes SDL, Dear ImGui, toml++, miniz, XZ Embedded and Lua.
+The executable includes SDL, Dear ImGui, toml++, miniz, XZ Embedded, Lua and the re-psn (now open-net) C client in
+`src/netplay/psnr/` (MIT, `licenses/re-psn-client-MIT.txt`).
 The launcher uses Dear ImGui, rendered with Direct3D 12 on Windows and Vulkan on Linux.
 The Windows game renderer can use Direct3D 12 or Vulkan. Linux uses Vulkan.
 
