@@ -8,7 +8,7 @@ Online play is an **early test**: read [What it does not do yet](#what-it-does-n
 - **Two players, one game.** Both PCs run the same game in lockstep: every frame uses both players' input, so both screens
   show the same match. The host is player 1 and the other player is player 2. Each plays with the controller in their own
   controller port 1.
-- **Matchmaking in the launcher.** The Online page finds an opponent through a [re-psn](https://github.com/undecuple/re-psn)
+- **Matchmaking in the launcher.** The Online page finds an opponent through an [open-net](https://github.com/undecuple/open-net)
   server, then starts the game for both players at the same moment:
   - **Quick play:** a random opponent.
   - **Play with a friend:** a private room with an 8-symbol code.
@@ -25,7 +25,7 @@ Online play is an **early test**: read [What it does not do yet](#what-it-does-n
 
 1. Start OnlineShao. If you have not set up the game yet, do that on the **Play** page first.
 2. Open the **Online** page.
-3. Leave **Server** as it is (`play.undecuple.com:36100`), unless you and the other player agreed on another re-psn server.
+3. Leave **Server** as it is (`play.undecuple.com:36100`), unless you and the other player agreed on another open-net server.
    Both players must use the same server.
 4. Leave **Input delay** on **Auto**. Choose a number only if the game stutters (raise it) or feels slow to respond (lower it).
 5. Then either:
@@ -135,9 +135,9 @@ player runs an OnlineShao version that can't connect to yours." Both of you need
 
 ## Privacy
 
-Online play connects to the re-psn server shown in **Server** (by default `play.undecuple.com:36100`). That server sees your
+Online play connects to the open-net server shown in **Server** (by default `play.undecuple.com:36100`). That server sees your
 network address and a player name made of random digits, and so does the other player's PC when you connect directly. The
-server also lists open rooms, with a checksum of the build, the system and the game files, but no personal data. You can use any other re-psn
+server also lists open rooms, with a checksum of the build, the system and the game files, but no personal data. You can use any other open-net
 server by changing the Server field.
 
 ## If something goes wrong
