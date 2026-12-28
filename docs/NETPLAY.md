@@ -34,7 +34,7 @@ Enter still reaches the game through the recorded sample.
 | `--dump-at frames --dump-dir folder` | Writes the guest memory the hash covers to `folder/frame-NNNNNN.bin` at each listed frame (comma-separated, 1 or more, at most 16). Taken at the same frame boundary as `--hash-out`, in any session mode. Both options are needed and the folder is created if missing (see [Memory dumps](#memory-dumps)). |
 | `--netplay-host port` | Hosts an online session as player 1 (see [Online test (LAN)](#online-test-lan)). |
 | `--netplay-join address:port` | Joins a host as player 2. |
-| `--netplay-server host[:port]` | The re-psn server for an online session (default port 36100; else `PSNR_SERVER`). With a server, `--netplay-host port` creates a room and the port is the local UDP port (0 picks a free one). See [Through a re-psn server](#through-a-re-psn-server). |
+| `--netplay-server host[:port]` | The open-net server for an online session (default port 36100; else `PSNR_SERVER`). With a server, `--netplay-host port` creates a room and the port is the local UDP port (0 picks a free one). See [Through an open-net server](#through-an-open-net-server). |
 | `--netplay-room room` | Joins a room on the server as player 2, instead of `--netplay-join` (else `PSNR_ROOM`, only with `--netplay-server`). |
 | `--netplay-relay` | Always uses the server's relay and never tries the direct path. |
 | `--netplay-delay frames` | Input delay of an online session, 1 to 8 (default 2). Only the host's value counts. |
@@ -298,9 +298,9 @@ The host picks the boot RNG seed from its clock and sends it; both sides use it 
 A recording stores the merged samples exactly as published, so either side's file replays the match with `--replay`
 under the same conditions, including the save folder.
 
-### Through a re-psn server
+### Through an open-net server
 
-A re-psn server can replace the typed address with a room number, and carries the session over
+An open-net server can replace the typed address with a room number, and carries the session over
 a direct UDP path found by a hole punch, or over its datagram relay when that fails. The server only introduces the
 players (and relays, if it runs with its relay on); the game's input still goes between the two PCs.
 
@@ -331,7 +331,7 @@ the punch normally needs no open port. The first player to join takes the second
 | Variable | Meaning |
 | --- | --- |
 | `PSNR_SERVER` | `host[:port]`, used when `--netplay-server` is absent. With a server, `--netplay-host` always creates a room. |
-| `PSNR_TITLE` | The title ID the room is kept under. Default `SHAO00001_00`, which is provisional until it is confirmed for re-psn's games list. |
+| `PSNR_TITLE` | The title ID the room is kept under. Default `SHAO00001_00`, which is provisional until it is confirmed for open-net's games list. |
 | `PSNR_ROOM` | The room to join when `--netplay-room` is absent, only with `--netplay-server` on the command line. |
 | `PSNR_NAME` | The player's name on the server (3 to 16 of `A-Za-z0-9_-`, starting with a letter). Default `player1` (host) or `player2`. Two players on one server need different names. |
 
@@ -399,7 +399,7 @@ waits for the second player, and hands the connection to the session that boots,
   peer check above (Checking, then Mismatch when they differ). *Host a private room* creates a 2-player room and makes it private; the page shows the 8-symbol code
   large, with a Copy button. *Join with a code* takes the code (lower case and spaces are accepted; `O`, `I` and `L` read as `0`,
   `1`, `1`). Four wrong codes in a minute stop the launcher from trying again, because the server closes the connection at five.
-- **Desktop app:** started with `PSNR_SERVER`, `PSNR_TITLE` and `PSNR_ROOM` (the re-psn desktop app's Play), the launcher opens
+- **Desktop app:** started with `PSNR_SERVER`, `PSNR_TITLE` and `PSNR_ROOM` (the open-net desktop app's Play), the launcher opens
   the Online page and joins that room. If the room is gone, the page says so.
 - **Errors** show on the page in plain words: the server cannot be reached, the room is gone or full, the other player has
   a different OnlineShao build, system (Windows/Linux) or game files (ERROR 11), too many wrong codes, nobody joined in time. A relay that is needed
@@ -438,8 +438,8 @@ The line is a measurement. The session does not repair or stop.
 
 ## Files
 
-Source: `src/netplay/udp.*` (the socket, the handshake and the network thread), `src/netplay/rendezvous.*` (the re-psn
-connection, the room and the path choice) and `src/netplay/psnr/psnr.{c,h}`, the re-psn C client 0.17.0 under the MIT
+Source: `src/netplay/udp.*` (the socket, the handshake and the network thread), `src/netplay/rendezvous.*` (the open-net
+connection, the room and the path choice) and `src/netplay/psnr/psnr.{c,h}`, the open-net C client (then named re-psn) 0.17.0 under the MIT
 licence, vendored unchanged.
 
 A `.smrec` file has a JSON header, blocks of up to 256 frames and a footer.
